@@ -277,6 +277,10 @@ public class RaceManager {
     public Set<UUID> getRegistered() { return Collections.unmodifiableSet(registered); }
     public Collection<UUID> getParticipants() { return states.keySet(); }
     public boolean isParticipant(UUID playerId) { return playerId != null && states.containsKey(playerId); }
+    /** @return true when the entity is a boat spawned and tracked by this race session. */
+    public boolean isRaceVehicle(org.bukkit.entity.Entity entity) {
+        return entity != null && raceVehicleIds.contains(entity.getUniqueId());
+    }
     public boolean shouldPreventVehicleExit(UUID playerId) {
         if (playerId == null) return false;
         RaceState st = states.get(playerId);
@@ -988,7 +992,7 @@ public class RaceManager {
         if (target != null && !target.getUniqueId().equals(player.getUniqueId())) {
             player.teleport(target.getLocation());
         }
-        player.sendMessage(color(plugin.pref() + plugin.msg().get("race.spectate.joined", "track", getTrackName())));
+        player.sendMessage(color(plugin.pref() + plugin.msg().get("race.spectate.joined", "track", getTrackName(), "label", "boatracing")));
         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.7f, 1.0f);
         plugin.getLogger().fine("Player " + player.getName() + " started spectating track " + getTrackName() + ".");
         return true;

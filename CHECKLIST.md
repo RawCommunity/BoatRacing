@@ -20,6 +20,8 @@ README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 	- Run `/boatracing race restart` on a party race / during countdown and verify party mode and countdown-locked participants are preserved; reset `partyMode`/preStartPenalties on start/stop/cancel.
 	- Make `startRaceSafely` fail and verify the full teardown runs and players are not left in race state.
 	- During countdown verify `/boatracing race back` and `race spectate` are rejected.
+	- Join spectate as a non-participant and verify the chat message shows `/boatracing race spectate leave` (no literal `{label}` placeholder).
+	- In an active race/party race with 2+ racers, throw snowballs, eggs, arrows or tridents and use party shells (`shell`, `shell_triple`, `shell_red`) at another racer's boat: the boat must **not** break or drop as an item, the victim stays in the boat, and only the intended slow/knockback effects apply.
 	- Forfeit after finishing and verify the racer stays finished, returns to finish, then lobby/return-after-end applies; SimpleScore restored and not re-hidden.
 	- Leave practice during countdown and disconnect in practice/countdown: verify `RaceStopEvent`/state cleanup and no stuck recovery; practice never writes competitive records.
 - Crash recovery and returns:

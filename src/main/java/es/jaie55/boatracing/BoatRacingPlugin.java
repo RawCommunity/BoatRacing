@@ -627,6 +627,15 @@ public class BoatRacingPlugin extends JavaPlugin {
         return false;
     }
 
+    /** True while the entity is a race-spawned boat tracked by any active race session. */
+    private boolean isActiveRaceVehicle(org.bukkit.entity.Entity entity) {
+        if (entity == null) return false;
+        for (RaceManager rm : getAllRaceManagers()) {
+            if (rm != null && rm.isRaceVehicle(entity)) return true;
+        }
+        return false;
+    }
+
     private boolean openVotedTrackRegistration(String trackName) {
         if (!trackExistsForRace(trackName)) return false;
         RaceManager rm = getOrCreateRaceSession(trackName);
@@ -947,6 +956,21 @@ public class BoatRacingPlugin extends JavaPlugin {
 
                 e.setCancelled(true);
                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.9f);
+            }
+
+            // Race boats must never be broken by thrown items, arrows or other projectiles
+            // (snowballs, eggs, tridents...): party shells and ordinary throwables would
+            // otherwise destroy the victim's boat and leave them unable to finish.
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+            public void onRaceBoatVehicleDamage(org.bukkit.event.vehicle.VehicleDamageEvent e) {
+                if (isActiveRaceVehicle(e.getVehicle())) e.setCancelled(true);
+            }
+
+            // Safety net for server versions that route boat projectile damage through the
+            // generic entity damage event instead of VehicleDamageEvent.
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+            public void onRaceBoatEntityDamage(org.bukkit.event.entity.EntityDamageEvent e) {
+                if (isActiveRaceVehicle(e.getEntity())) e.setCancelled(true);
             }
         }, this);
     
