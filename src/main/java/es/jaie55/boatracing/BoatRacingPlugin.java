@@ -1040,6 +1040,22 @@ public class BoatRacingPlugin extends JavaPlugin {
             public void onRaceBoatEntityDamage(org.bukkit.event.entity.EntityDamageEvent e) {
                 if (isActiveRaceVehicle(e.getEntity())) e.setCancelled(true);
             }
+
+            // Mid-race deaths must respawn the racer in the race world and back into their boat,
+            // never at the world/bed spawn (which breaks completely when the track is in another world).
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+            public void onRacerDeath(org.bukkit.event.entity.PlayerDeathEvent e) {
+                for (RaceManager rm : getAllRaceManagers()) {
+                    if (rm != null && rm.onRacerDeath(e.getEntity(), e)) return;
+                }
+            }
+
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+            public void onRacerRespawn(org.bukkit.event.player.PlayerRespawnEvent e) {
+                for (RaceManager rm : getAllRaceManagers()) {
+                    if (rm != null) rm.onRacerRespawn(e);
+                }
+            }
         }, this);
     
     try {
