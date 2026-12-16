@@ -49,13 +49,13 @@ Thanks to all the server owners for using this plugin, I hope it gave you guys a
 
 An F1‒style ice boat racing plugin for Bukkit/Spigot (compatible with Paper/Purpur) with a clean, vanilla‒like GUI. Manage teams, build tracks in minutes with AutoTrace and oriented checkpoints, run timed races with pit stops, spectate live, collect and buy cosmetic trails, titles, effects and sounds (optional Vault economy), and report issues easily with the built-in diagnostics command.
 
-> Status: **Snapshot release (26.4-SNAPSHOT)**
+> Status: **Release (26.4)**
 > Author: [Jaie55](https://github.com/Jaie55)
 > Contributors: see the [GitHub contributors](https://github.com/Jaie55/BoatRacing/graphs/contributors) list
 
-> [!WARNING]
-> **26.4 is currently a snapshot and may contain bugs.**
-> 26.4 includes the full content published as the 26.3 snapshot plus the 26.4 stability work: race lifecycle and countdown fixes, extension permission parsing, track save/delete safety, storage reliability, and party extension fixes. Test it on a staging server before updating a production event.
+> [!NOTE]
+> **26.4 is the official release.**
+> It includes the full content published as the 26.3 snapshot plus the 26.4 stability work: race lifecycle and countdown fixes, extension permission parsing, track save/delete safety, storage reliability, and party extension fixes. Test it on a staging server before updating a production event.
 > Found something? Report it at [GitHub Issues](https://github.com/Jaie55/BoatRacing/issues) with `/boatracing debug` output and the relevant track file.
 
 <a id="snapshot-261-warning"></a>
@@ -117,12 +117,9 @@ Locale files are validated with `python tools/check_locales.py` (Python 3.8+), w
 - **Movement and checkpoints**: sub-block movement events are processed for active racers so plane/thin checkpoints and finish regions are not missed.
 - **Commands and UI**: `/race forfeit` no longer turns an already-finished racer into DNF, stale registration/state sets are cleared, `setup setlaps` applies immediately, false starts are checked through the lights-out delay, delayed scoreboard restores cannot overwrite a new race, and several GUI permission/team-assignment bugs are fixed.
 - **Party extension**: traps/bombs/fake boxes ignore their owner and other sessions; battle elimination is deferred so race cleanup cannot mutate iterated lists; shells only hit live racers; dropped items are never lost when use fails; item boxes validate grants and worlds; deferred spawns and roulette grants are invalidated after finish/stop; fake boxes respect vertical aim; boat speed restoration survives boat switches; overlapping effects and point reloads are handled safely.
-- **Tooling**: extension scheduler one-shot tasks are pruned instead of retained forever; package version is `26.4-SNAPSHOT`.
+- **Tooling**: extension scheduler one-shot tasks are pruned instead of retained forever; package version is `26.4`.
 
-</details>
-
-<details>
-<summary><strong>What's New (26.3 snapshot — included in 26.4)</strong></summary>
+### 26.3 snapshot content
 
 Track onboarding, setup editing, race economy, reliability, HUD customization, extensions and replay release.
 
@@ -173,7 +170,7 @@ Changed:
 - Checkpoint handling now uses a shared shape abstraction, so oriented gates, axis-aligned gates and groups with alternates coexist in one ordered list.
 - `/boatracing debug` is now **admin-only** (`boatracing.debug` default op) and always points to the fixed GitHub Issues URL; the `diagnostics.*` config options were removed so server owners cannot change the report destination.
 - The cosmetics Trails/Effects tab icons now mirror the currently equipped trail or victory effect.
-- Project version is `26.4-SNAPSHOT` (`pom.xml`); the 26.3 snapshot features above are included in 26.4, with compatibility for Minecraft 1.19-26.3.
+- Project version is `26.4` (`pom.xml`); the 26.3 snapshot features above are included in 26.4, with compatibility for Minecraft 1.19-26.3.
 
 Fixed:
 - Close start slots no longer delete another racer's boat, duplicate `/boatracing race join` no longer re-teleports/broadcasts, and forfeited racers no longer keep the race action bar/sidebar.
@@ -1054,7 +1051,7 @@ Add the Paper API and the BoatRacing jar (as `provided`) to your `pom.xml`:
     <dependency>
         <groupId>es.jaie55</groupId>
         <artifactId>boatracing</artifactId>
-        <version>26.4-SNAPSHOT</version>
+        <version>26.4</version>
         <scope>provided</scope>
     </dependency>
 </dependencies>
@@ -1681,9 +1678,9 @@ Use `<player>` with an exact player name or UUID. These are the placeholders for
 - User-facing text is message-bundle based and can be customized in `messages_<lang>.yml`, then reloaded with `/boatracing reload`.
 
 ## Build (Developers)
-- Maven project; produces the shaded `BoatRacing-26.4-SNAPSHOT.jar`. Run `./mvnw clean verify` (`mvnw.cmd` on Windows) to compile and run the unit tests. The build uses **JDK 25** (the AnvilGUI 26.1 wrapper ships Java 25 class files) while the produced bytecode still targets Java 17.
+- Maven project; produces the shaded `BoatRacing-26.4.jar`. Run `./mvnw clean verify` (`mvnw.cmd` on Windows) to compile and run the unit tests. The build uses **JDK 25** (the AnvilGUI 26.1 wrapper ships Java 25 class files) while the produced bytecode still targets Java 17.
 - CI: every push to `main`/`26.3-beta-and-extensions` and every pull request runs the **Build** workflow (unit tests + locale validation) and uploads the jar as a workflow artifact, so no manual `package`/upload is needed for development builds.
-- Releases: pushing a tag like `v26.4-snapshot.1` (or publishing a GitHub release once the workflow is on the default branch) builds the tagged commit and attaches `BoatRacing-26.4-SNAPSHOT.jar` automatically.
+- Releases: pushing a tag like `v26.4` (or publishing a GitHub release once the workflow is on the default branch) builds the tagged commit and attaches `BoatRacing-26.4.jar` automatically.
 
 ## Contributing and security
 - Build/test commands, code style and pull request requirements are in [CONTRIBUTING.md](CONTRIBUTING.md).
