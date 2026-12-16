@@ -64,10 +64,20 @@ public class TrackLibrary {
     }
 
     public boolean delete(String name) {
-        File f = new File(tracksDir, sanitize(name) + ".yml");
+        String clean = sanitize(name);
+        File f = new File(tracksDir, clean + ".yml");
         if (!f.exists()) return false;
-        if (current != null && current.equalsIgnoreCase(name)) current = null;
-        return f.delete();
+        if (plugin.isTrackSessionBusy(clean)) return false;
+        plugin.discardInactiveRaceSession(clean);
+        boolean deletingCurrent = current != null && current.equalsIgnoreCase(clean);
+        if (!f.delete()) return false;
+        if (deletingCurrent) {
+            current = null;
+            // Do not leave the shared TrackConfig pointing at the deleted file or any later
+            // setup action would silently recreate it.
+            trackConfig.setBackingFile(new File(tracksDir, "unsaved.yml"));
+        }
+        return true;
     }
 
     public boolean rename(String oldName, String newName) {
@@ -109,6 +119,12 @@ public class TrackLibrary {
         String clean = sanitize(name);
         File f = new File(tracksDir, clean + ".yml");
         if (!f.exists()) return false;
+        if (plugin.isTrackSessionBusy(clean)) return false;
+        if (current != null && !current.equalsIgnoreCase(clean)) {
+            if (plugin.isTrackSessionBusy(current)) return false;
+            plugin.discardInactiveRaceSession(current);
+        }
+        plugin.discardInactiveRaceSession(clean);
         trackConfig.setBackingFile(f);
         current = clean;
         return true;
@@ -120,8 +136,13 @@ public class TrackLibrary {
     public boolean saveAs(String name) {
         String clean = sanitize(name);
         File f = new File(tracksDir, clean + ".yml");
-        trackConfig.setBackingFile(f);
-        trackConfig.save();
+        if (plugin.isTrackSessionBusy(clean)) return false;
+        if (current != null) {
+            if (plugin.isTrackSessionBusy(current)) return false;
+            plugin.discardInactiveRaceSession(current);
+        }
+        plugin.discardInactiveRaceSession(clean);
+        trackConfig.saveTo(f);
         current = clean;
         return true;
     }

@@ -341,22 +341,16 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
             UUID target = resolvePlayerId(params.substring("player_wins_".length()));
             return target == null ? "0" : String.valueOf(plugin.getStatsManager().getPlayerWins(target));
         }
-        if (key.startsWith("player_best_race_")) {
-            UUID target = resolvePlayerId(params.substring("player_best_race_".length()));
-            if (target == null) return "-";
-            Long v = plugin.getStatsManager().getPlayerBestRace(target);
-            return v == null ? "-" : formatMillis(v);
-        }
         if (key.startsWith("player_best_race_ms_")) {
             UUID target = resolvePlayerId(params.substring("player_best_race_ms_".length()));
             if (target == null) return "-1";
             Long v = plugin.getStatsManager().getPlayerBestRace(target);
             return v == null ? "-1" : String.valueOf(v);
         }
-        if (key.startsWith("player_best_lap_")) {
-            UUID target = resolvePlayerId(params.substring("player_best_lap_".length()));
+        if (key.startsWith("player_best_race_")) {
+            UUID target = resolvePlayerId(params.substring("player_best_race_".length()));
             if (target == null) return "-";
-            Long v = plugin.getStatsManager().getPlayerBestLap(target);
+            Long v = plugin.getStatsManager().getPlayerBestRace(target);
             return v == null ? "-" : formatMillis(v);
         }
         if (key.startsWith("player_best_lap_ms_")) {
@@ -365,10 +359,10 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
             Long v = plugin.getStatsManager().getPlayerBestLap(target);
             return v == null ? "-1" : String.valueOf(v);
         }
-        if (key.startsWith("player_track_best_")) {
-            UUID target = resolvePlayerId(params.substring("player_track_best_".length()));
+        if (key.startsWith("player_best_lap_")) {
+            UUID target = resolvePlayerId(params.substring("player_best_lap_".length()));
             if (target == null) return "-";
-            Long v = plugin.getTrackConfig().getBestTime(target, currentTrackLaps());
+            Long v = plugin.getStatsManager().getPlayerBestLap(target);
             return v == null ? "-" : formatMillis(v);
         }
         if (key.startsWith("player_track_best_ms_")) {
@@ -376,6 +370,12 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
             if (target == null) return "-1";
             Long v = plugin.getTrackConfig().getBestTime(target, currentTrackLaps());
             return v == null ? "-1" : String.valueOf(v);
+        }
+        if (key.startsWith("player_track_best_")) {
+            UUID target = resolvePlayerId(params.substring("player_track_best_".length()));
+            if (target == null) return "-";
+            Long v = plugin.getTrackConfig().getBestTime(target, currentTrackLaps());
+            return v == null ? "-" : formatMillis(v);
         }
         if (key.startsWith("player_team_name_")) {
             UUID target = resolvePlayerId(params.substring("player_team_name_".length()));

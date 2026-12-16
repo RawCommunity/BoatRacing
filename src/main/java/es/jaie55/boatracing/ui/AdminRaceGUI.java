@@ -237,7 +237,7 @@ public class AdminRaceGUI implements Listener {
             case "stop" -> {
                 boolean any = false;
                 if (rm.isRegistering()) any |= rm.cancelRegistration(true);
-                if (rm.isRunning()) any |= rm.cancelRace();
+                if (rm.isRunning() || rm.isCountdownActive()) any |= rm.cancelRace();
                 if (!any) p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("setup.nothing-to-stop")));
             }
             case "vote:setup" -> {

@@ -64,6 +64,15 @@ public class TrackConfig {
         load();
     }
 
+    /** Save the current snapshot into a new file without loading it (used by setup saveas). */
+    public void saveTo(File newFile) {
+        if (newFile == null) return;
+        File parent = newFile.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        this.file = newFile;
+        save();
+    }
+
     public List<StartSlot> getStarts() { return Collections.unmodifiableList(starts); }
     public Region getFinish() { return finish; }
     public Region getPitlane() { return pitlane; }
@@ -90,7 +99,7 @@ public class TrackConfig {
         if (playerId == null) return;
         String key = playerId.toString();
         Long cur = bestTimes.get(key);
-        if (cur == null || millis < cur) { bestTimes.put(key, millis); save(); }
+        if (cur == null || millis < cur) { bestTimes.put(key, millis); saveBestTimes(); }
     }
     public void updateBestTime(java.util.UUID playerId, long millis, int laps) {
         if (playerId == null) return;
@@ -112,7 +121,78 @@ public class TrackConfig {
             changed = true;
         }
 
-        if (changed) save();
+        if (changed) saveBestTimes();
+    }
+
+    /**
+     * Writes only the best-time fields, preserving any setup changes written by another
+     * TrackConfig bound to the same file.
+     */
+    public void saveBestTimes() {
+        if (file == null) return;
+        YamlConfiguration disk = file.exists() ? YamlConfiguration.loadConfiguration(file) : new YamlConfiguration();
+        writeBestTimes(disk);
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            disk.save(file);
+            cfg = disk;
+        } catch (IOException exception) {
+            Bukkit.getLogger().warning("[BoatRacing] Failed to save track best times to " + file.getName()
+                    + ": " + exception.getMessage());
+        }
+    }
+
+    private void writeBestTimes(YamlConfiguration target) {
+        target.set("bestTimes", null);
+        for (Map.Entry<String, Long> e : bestTimes.entrySet()) {
+            target.set("bestTimes." + e.getKey(), e.getValue());
+        }
+        target.set("bestTimesByLaps", null);
+        java.util.List<Integer> lapKeys = new java.util.ArrayList<>(bestTimesByLaps.keySet());
+        java.util.Collections.sort(lapKeys);
+        for (Integer lapKey : lapKeys) {
+            Map<String, Long> lapMap = bestTimesByLaps.get(lapKey);
+            if (lapMap == null || lapMap.isEmpty()) continue;
+            for (Map.Entry<String, Long> e : lapMap.entrySet()) {
+                target.set("bestTimesByLaps." + lapKey + "." + e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    /** Keeps records written by another instance since this snapshot was loaded. */
+    private void mergeBestTimesFromDisk() {
+        if (file == null || !file.exists()) return;
+        YamlConfiguration disk = YamlConfiguration.loadConfiguration(file);
+        ConfigurationSection bt = disk.getConfigurationSection("bestTimes");
+        if (bt != null) {
+            for (String key : bt.getKeys(false)) {
+                long value = bt.getLong(key, -1L);
+                if (value < 0L) continue;
+                Long current = bestTimes.get(key);
+                if (current == null || value < current) bestTimes.put(key, value);
+            }
+        }
+        ConfigurationSection byLaps = disk.getConfigurationSection("bestTimesByLaps");
+        if (byLaps != null) {
+            for (String lapKey : byLaps.getKeys(false)) {
+                int laps;
+                try {
+                    laps = Integer.parseInt(lapKey);
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                ConfigurationSection lapSection = byLaps.getConfigurationSection(lapKey);
+                if (lapSection == null) continue;
+                Map<String, Long> lapMap = bestTimesByLaps.computeIfAbsent(laps, ignored -> new LinkedHashMap<>());
+                for (String key : lapSection.getKeys(false)) {
+                    long value = lapSection.getLong(key, -1L);
+                    if (value < 0L) continue;
+                    Long current = lapMap.get(key);
+                    if (current == null || value < current) lapMap.put(key, value);
+                }
+            }
+        }
     }
 
     public int getConfiguredLaps(int globalDefault) {
@@ -504,6 +584,7 @@ public class TrackConfig {
 
     public void save() {
         if (cfg == null) cfg = new YamlConfiguration();
+        mergeBestTimesFromDisk();
         List<Map<String,Object>> list = new ArrayList<>();
         for (StartSlot s : starts) {
             Map<String,Object> m = new LinkedHashMap<>();
@@ -590,7 +671,14 @@ public class TrackConfig {
         } else {
             cfg.set("racing", null);
         }
-        try { cfg.save(file); } catch (IOException ignored) {}
+        try {
+            File parent = file == null ? null : file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            if (file != null) cfg.save(file);
+        } catch (IOException exception) {
+            Bukkit.getLogger().warning("[BoatRacing] Failed to save track file "
+                    + (file == null ? "unknown" : file.getName()) + ": " + exception.getMessage());
+        }
     }
 
     public boolean isReady() {

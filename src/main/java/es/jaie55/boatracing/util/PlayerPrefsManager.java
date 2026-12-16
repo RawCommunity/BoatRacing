@@ -41,25 +41,26 @@ public class PlayerPrefsManager {
     }
 
     public synchronized void reload() {
+        YamlConfiguration loaded = new YamlConfiguration();
+        try {
+            if (store != null) {
+                String raw = store.read(documentName);
+                if (raw != null && !raw.isBlank()) {
+                    loaded.loadFromString(raw);
+                }
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Failed to load player preferences (" + documentName
+                    + "), keeping previous in-memory data: " + e.getMessage());
+            return;
+        }
+        cfg = loaded;
         trails.clear();
         titles.clear();
         effects.clear();
         victorySounds.clear();
         checkpointEffects.clear();
         densities.clear();
-        cfg = new YamlConfiguration();
-
-        try {
-            if (store != null) {
-                String raw = store.read(documentName);
-                if (raw != null && !raw.isBlank()) {
-                    cfg.loadFromString(raw);
-                }
-            }
-        } catch (Exception e) {
-            plugin.getLogger().warning("Failed to load player preferences (" + documentName + "): " + e.getMessage());
-            plugin.getLogger().warning("If this looks like a bug, run /boatracing debug and attach logs/latest.log to a report.");
-        }
 
         readMap("trails", trails);
         readMap("titles", titles);

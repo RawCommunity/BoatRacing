@@ -52,16 +52,19 @@ public class CosmeticPurchaseManager {
     }
 
     public synchronized void reload() {
-        grants.clear();
-        cfg = new YamlConfiguration();
+        YamlConfiguration loaded = new YamlConfiguration();
         try {
             if (store != null) {
                 String raw = store.read(documentName);
-                if (raw != null && !raw.isBlank()) cfg.loadFromString(raw);
+                if (raw != null && !raw.isBlank()) loaded.loadFromString(raw);
             }
         } catch (Exception e) {
-            plugin.getLogger().warning("Failed to load cosmetic unlocks (" + documentName + "): " + e.getMessage());
+            plugin.getLogger().warning("Failed to load cosmetic unlocks (" + documentName
+                    + "), keeping previous in-memory data: " + e.getMessage());
+            return;
         }
+        cfg = loaded;
+        grants.clear();
 
         ConfigurationSection root = cfg.getConfigurationSection("grants");
         if (root != null) {

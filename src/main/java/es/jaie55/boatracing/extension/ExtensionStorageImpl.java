@@ -24,14 +24,14 @@ public final class ExtensionStorageImpl implements ExtensionStorage {
     @Override
     public String read(String document) throws IOException {
         DocumentStore store = plugin.getDocumentStore();
-        if (store == null) return null;
+        if (store == null) throw new IOException("Document storage is unavailable");
         return store.read(prefix + sanitize(document));
     }
 
     @Override
     public void write(String document, String content) throws IOException {
         DocumentStore store = plugin.getDocumentStore();
-        if (store == null) return;
+        if (store == null) throw new IOException("Document storage is unavailable");
         store.write(prefix + sanitize(document), content == null ? "" : content);
     }
 

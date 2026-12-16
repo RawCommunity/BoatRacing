@@ -491,6 +491,12 @@ public class AutoTraceManager {
 
         Location loc = player.getLocation();
         Location last = s.samples.isEmpty() ? null : s.samples.get(s.samples.size() - 1);
+        if (last != null && (last.getWorld() == null || loc.getWorld() == null
+                || !last.getWorld().equals(loc.getWorld()))) {
+            cancel(player, false);
+            send(player, "setup.autotrace.cancelled");
+            return;
+        }
         if (last != null) {
             double d = loc.distance(last);
             if (d < s.minDistance) return;
@@ -605,6 +611,8 @@ public class AutoTraceManager {
         Location prev = points.get(0);
         for (int i = 1; i < points.size(); i++) {
             Location cur = points.get(i);
+            if (prev.getWorld() == null || cur.getWorld() == null
+                    || !prev.getWorld().equals(cur.getWorld())) break;
             double segmentLength = prev.distance(cur);
             if (segmentLength < 1e-9) continue;
 
@@ -621,7 +629,9 @@ public class AutoTraceManager {
         }
 
         Location last = points.get(points.size() - 1);
-        if (out.get(out.size() - 1).distance(last) > spacing * 0.5) out.add(last);
+        if (last.getWorld() != null && out.get(out.size() - 1).getWorld() != null
+                && out.get(out.size() - 1).getWorld().equals(last.getWorld())
+                && out.get(out.size() - 1).distance(last) > spacing * 0.5) out.add(last);
         return out;
     }
 

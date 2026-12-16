@@ -130,7 +130,10 @@ public final class DocumentStoreFactory {
         plugin.getLogger().info("Downloading JDBC driver: " + fileName + " ...");
         try {
             URL url = new URL(mavenUrl);
-            try (InputStream in = url.openStream()) {
+            java.net.URLConnection connection = url.openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(15000);
+            try (InputStream in = connection.getInputStream()) {
                 Files.copy(in, target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             if (checksumMatches(target, expectedChecksum)) {

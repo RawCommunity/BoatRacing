@@ -1,6 +1,8 @@
 ﻿# Changelog
 
-## Unreleased
+## 26.4-SNAPSHOT - 16/12/2026
+
+26.4 includes the full 26.3 snapshot content (track onboarding, live viewing, cosmetics, extension system, party extension and replay release) plus the 26.4 stability audit fixes.
 
 ### Fixed
 - **Setup wizard titles**: on-screen step titles use short dedicated names (`setup.wizard.title.*`), so long translations no longer overflow the screen; the full step name stays in chat.
@@ -9,9 +11,18 @@
 - **Party item boxes**: the glass display is now centered instead of offset to a corner, the preview on/off messages are translated again (renamed `enabled`/`disabled` keys), the rotation speed is configurable (`boxes.display.rotation-degrees-per-second`, default 120) and the party help lists the `boxmarker`/`addbox` commands.
 - **AutoTrace checkpoint spam**: tracks with 50+ checkpoints no longer announce every gate in chat/with sounds (`racing.checkpoint-chat-threshold`); progress stays in the action bar.
 - **Party abilities**: mushroom/star now push the boat over time, slow effects drag the vehicle, blooper equips a carved-pumpkin overlay, fake boxes render as real boxes, red shells leave a trail, roulette plays tick/finish sounds, and traps arm after 1.5s so their owner can trigger them too.
-
-## 26.3-SNAPSHOT - 01/12/2026
-Track onboarding, live viewing, cosmetics, extension system and replay release.
+- **Party ability lifecycle**: bananas no longer leave boats crawling (the spin only zeroes velocity and restores the saved view), fake boxes reuse the nearest real box height so they no longer spawn underground, leftover ability items are removed on join/race start/finish/leave/forfeit (including old item-data versions), and cooldowns are reset for every new race.
+- **Party field items**: bananas, bombs and fake-box fallbacks no longer drift upwards. Bananas and bombs are rendered as display entities pinned to the waterline instead of dropped items; the dropped-item fallback also clears the random drop impulse.
+- **Banana spin safety**: each spin carries a token and a 3-second hard cap, and failed task cancellation can no longer keep rotating the camera or zeroing the boat velocity; banana and bomb displays no longer have a glowing outline.
+- **Item box pickups**: pickup checks now use the segment travelled since the previous check, so boosted boats passing a box between ticks still collect the item; bananas and bombs spawn at the same height as the real boxes instead of sinking into the track.
+- **Field item visibility**: bananas and bombs are now billboard displays with a particle aura and an armor-stand fallback, and their direction falls back to the vehicle yaw when the player is looking straight up/down so they never spawn inside the boat. Their size is configurable (`tuning.banana-display-scale`, default `0.8`; `tuning.bomb-display-scale`, default `1.0`).
+- **Extension permissions**: dotted permission nodes in `extension.yml` now register with their declared default (`boatracing.party.use`, `boatracing.party.admin`, etc.) instead of being ignored as an invalid `boatracing` permission.
+- **Race lifecycle audit**: countdowns are cancellable and delayed GO callbacks are invalidated; quitting during countdown no longer creates an offline participant; cancelled races refund/clear fees, clear crash recovery, restore spectators, stop replay capture, fire `RaceStopEvent` and clean extension state; forfeiting a finished racer no longer turns them into DNF; stale registration/participant/party flags are cleared; practice runs no longer write competitive records; `setup setlaps` applies immediately and false starts are checked through the lights-out delay.
+- **Movement and scoreboards**: active racers process sub-block movement events so plane/thin checkpoints and finish regions are not missed; delayed scoreboard restores cannot overwrite a new race; sidebar signatures include pit count and lap settings.
+- **Track safety**: `saveas` no longer wipes the track before saving, deleting a track rebinds the setup config, sessions share the selected `TrackConfig`, best-time saves merge with setup edits, and track-file write errors are logged.
+- **Storage reliability**: async savers serialize writes and invalidate stale snapshots, YAML writes are atomic, failed loads keep previous in-memory data instead of overwriting it, and the old `TeamManager` saver is closed on reload.
+- **Party extension audit**: traps, fake boxes and bombs ignore their owner and other sessions; battle elimination is deferred to avoid mutating iterated lists; shells only hit live racers; dropped items are not lost when use fails; item boxes validate world/grants; deferred spawns and roulette grants are invalidated on finish/stop; fake boxes use horizontal facing; boat speed restoration follows boat switches; overlapping blooper/lightning effects extend correctly; point reloads and negative limits are safe.
+- **Other fixes**: `WandListener` uses version-safe particles and the shared scheduler, requires `boatracing.setup`, and no longer leaves lamps lit on failure; `AdminGUI` team transfers check capacity before removal and resolve offline players exactly; `AutoTrace` stops cleanly on world change; `CosmeticsGUI` validates purchases before charging; `_ms` placeholders resolve in the right order; `ExtensionScheduler` prunes one-shot handles.
 
 ### Added
 - **Setup editing suite**: `/boatracing setup undo|redo|copy|paste [dx dy dz]|validate` with a shared history for checkpoints, finish, pit and extension data such as item boxes; `setup show` entries are clickable and `setup validate` reports problems (missing start/finish, tiny gates, duplicated boxes...) with actionable hints.
@@ -82,7 +93,7 @@ Track onboarding, live viewing, cosmetics, extension system and replay release.
 	- Extensions can declare their own permissions in `extension.yml` (`permissions:`, with `description` and `default`); BoatRacing registers them on load and removes them on disable, so extension nodes respect their declared default instead of falling back to OP.
 	- Base subcommands (`race`, `reload`, `version`, ...) are reserved and cannot be shadowed; duplicate command names across extensions are ignored with a warning, and a failing `onEnable` leaves no listener, HUD line, command or placeholder behind.
 	- New `/boatracing extensions [reload]` command (permission `boatracing.extensions`, default op) lists loaded extensions with version, API and commands; `/boatracing debug` includes them, `/boatracing reload` and language changes reload them, and `/boatracing` root tab-completion suggests their subcommands.
-- **BoatRacing-PartyExtension (private paid addon, untracked `party/` project)**: party-style base-managed extension (not a Bukkit plugin) loaded from `plugins/BoatRacing/extensions/BoatRacing-PartyExtension-26.3-SNAPSHOT.jar`. Gameplay is active only in races opened with party mode (`/boatracing race open <track> party`).
+- **BoatRacing-PartyExtension (private paid addon, untracked `party/` project)**: party-style base-managed extension (not a Bukkit plugin) loaded from `plugins/BoatRacing/extensions/BoatRacing-PartyExtension-26.4-SNAPSHOT.jar`. Gameplay is active only in races opened with party mode (`/boatracing race open <track> party`).
 	- Eight abilities: Mushroom (boost), Banana (trap), Green Shell (projectile that slows on hit), Lightning (slows every rival), Super Star (invincibility + boost), Blooper (blindness ink), Coin (party points) and Bob-omb (fused explosion with knockback). Items are granted at race start, by chance on checkpoints and from item boxes.
 	- Item boxes are configured per track from `/boatracing setup`: `setup select <track>`, `setup boxmarker` (marker block), `setup addbox`, `setup boxes`, `setup delbox <#|here>`, `setup clearboxes confirm`, `setup previewboxes <on|off>` and `setup boxinfo`; boxes are stored inside the track YAML (`extensions.BoatRacing-PartyExtension.boxes`) and rendered as spinning block + item displays with armor-stand and particle fallbacks.
 	- Box visuals, particles and sounds only appear while configuring in setup (preview) or during a party race; ordinary races and practice ignore the add-on completely.
@@ -118,9 +129,9 @@ Track onboarding, live viewing, cosmetics, extension system and replay release.
 - **Stats command** now opens a GUI for players; console and targeted senders keep the text report.
 - **Sound and particle storage**: victory/checkpoint sounds are stored as namespace keys played through the string API, and cosmetic icons are stored as material names resolved with fallbacks, so renamed or removed enum constants never crash the plugin.
 - **Legacy lock lists**: `cosmetics.effects.locked`, `cosmetics.victory-sounds.locked` and `cosmetics.checkpoints.locked` still work, but with `cosmetics.shop.gated-by-default: true` every cosmetic is gated through permissions, purchases or free prices.
-- **Versioning**: project version is now `26.3-SNAPSHOT` in `pom.xml`.
+- **Versioning**: project version is now `26.4-SNAPSHOT` in `pom.xml`.
 
-### Fixed
+### Fixed (26.3 snapshot)
 - **Boat spawning with close start slots (issue #12)**: placing a start slot no longer deletes boats that already belong to other racers, and `setup validate`/`addstart` warn about slots closer than `setup.min-start-spacing`.
 - **Duplicate race join (issue #12)**: joining a registration twice no longer re-adds/re-teleports the player or broadcasts a second join message.
 - **Forfeit HUD (issue #12)**: forfeited racers no longer have their BoatRacing sidebar recreated or keep receiving the race action bar.

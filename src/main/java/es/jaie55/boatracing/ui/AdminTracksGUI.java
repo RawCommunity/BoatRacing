@@ -259,6 +259,7 @@ public class AdminTracksGUI implements Listener {
         e.setCancelled(true);
         if (e.getClickedInventory() == null || e.getClickedInventory() != e.getView().getTopInventory()) return;
         if (!(e.getWhoClicked() instanceof Player p)) return;
+        if (!p.hasPermission("boatracing.setup")) { p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("general.no-permission"))); return; }
         int slot = e.getSlot();
         if (slot == 18) { open(p); return; }
         ItemStack it = e.getCurrentItem(); if (it == null) return;

@@ -25,7 +25,7 @@ public final class CrashRecoveryStore {
     }
 
     public void persist(Map<UUID, Location> homes, String trackName) {
-        pending.clear();
+        // Merge instead of clearing: several track sessions can be active at the same time.
         if (homes != null) {
             for (Map.Entry<UUID, Location> entry : homes.entrySet()) {
                 if (entry.getKey() != null && entry.getValue() != null && entry.getValue().getWorld() != null) {
@@ -48,10 +48,29 @@ public final class CrashRecoveryStore {
         return location;
     }
 
+    public Location peek(UUID playerId) {
+        Location location = playerId == null ? null : pending.get(playerId);
+        return location == null ? null : location.clone();
+    }
+
+    public void remove(UUID playerId) {
+        if (playerId != null && pending.remove(playerId) != null) save(null);
+    }
+
     public void clear() {
         if (pending.isEmpty()) return;
         pending.clear();
         save(null);
+    }
+
+    /** Removes only the recovery entries belonging to the given racers/session. */
+    public void clear(java.util.Collection<UUID> playerIds) {
+        if (playerIds == null || playerIds.isEmpty() || pending.isEmpty()) return;
+        boolean changed = false;
+        for (UUID id : playerIds) {
+            if (pending.remove(id) != null) changed = true;
+        }
+        if (changed) save(null);
     }
 
     private void save(String trackName) {

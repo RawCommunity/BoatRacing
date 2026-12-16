@@ -415,6 +415,14 @@ public class CosmeticsGUI implements Listener {
         if (category == null) return;
         if (!plugin.getCosmeticsCatalog().shopEnabled()) return;
 
+        String resolvedId = resolveShopId(player, category, id);
+        if (resolvedId == null) return;
+        id = resolvedId;
+        String permission = cosmeticPermission(category, id);
+        if (category == CosmeticCategory.TITLE && plugin.getTitleManager() != null
+                && plugin.getTitleManager().isUnlocked(player.getUniqueId(), id)) return;
+        if (plugin.getCosmeticsCatalog().hasAccess(player, category, id, permission)) return;
+        if (!plugin.getCosmeticsCatalog().isAvailable(category, id)) return;
         int price = plugin.getCosmeticsCatalog().price(category, id);
         if (price < 0) {
             player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("cosmetics.buy-no-sale")));
@@ -426,16 +434,79 @@ public class CosmeticsGUI implements Listener {
             player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
             return;
         }
+        if (plugin.getPurchaseManager() == null) {
+            player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("cosmetics.buy-no-vault")));
+            return;
+        }
         if (!vault.withdraw(player, price)) {
             player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("cosmetics.buy-no-funds", "price", vault.format(price))));
             player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
             return;
         }
-        plugin.getPurchaseManager().grant(player.getUniqueId(), category, id, 0L);
+        try {
+            plugin.getPurchaseManager().grant(player.getUniqueId(), category, id, 0L);
+        } catch (Throwable throwable) {
+            vault.deposit(player, price);
+            player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("cosmetics.buy-no-sale")));
+            return;
+        }
         player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("cosmetics.buy-success",
                 "cosmetic", cosmeticName(category, id), "price", vault.format(price))));
         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.3f);
         open(player, pageFor(category));
+    }
+
+    private String resolveShopId(Player player, CosmeticCategory category, String requested) {
+        if (requested == null || requested.isBlank()) return null;
+        return switch (category) {
+            case TRAIL -> {
+                var trail = plugin.getCosmeticsCatalog().trailById(requested);
+                yield trail == null ? null : trail.id();
+            }
+            case TITLE -> {
+                TitleManager titles = plugin.getTitleManager();
+                if (titles == null || !titles.isEnabled()) yield null;
+                yield titles.orderedTitleIds().stream()
+                        .filter(id -> id.equalsIgnoreCase(requested)).findFirst().orElse(null);
+            }
+            case EFFECT -> {
+                if (!plugin.getConfig().getBoolean("cosmetics.effects.enabled", true)) yield null;
+                var effect = VictoryEffectType.byId(requested);
+                yield effect == null ? null : effect.id();
+            }
+            case SOUND -> {
+                if (!plugin.getConfig().getBoolean("cosmetics.victory-sounds.enabled", true)) yield null;
+                var sound = VictorySoundType.byId(requested);
+                yield sound == null ? null : sound.id();
+            }
+            case CHECKPOINT -> {
+                if (!plugin.getConfig().getBoolean("cosmetics.checkpoints.enabled", true)) yield null;
+                var effect = CheckpointEffectType.byId(requested);
+                yield effect == null ? null : effect.id();
+            }
+        };
+    }
+
+    private String cosmeticPermission(CosmeticCategory category, String id) {
+        return switch (category) {
+            case TRAIL -> {
+                var trail = plugin.getCosmeticsCatalog().trailById(id);
+                yield trail == null ? null : trail.permission();
+            }
+            case TITLE -> "boatracing.cosmetics.title." + id;
+            case EFFECT -> {
+                var effect = VictoryEffectType.byId(id);
+                yield effect == null ? null : effect.permission();
+            }
+            case SOUND -> {
+                var sound = VictorySoundType.byId(id);
+                yield sound == null ? null : sound.permission();
+            }
+            case CHECKPOINT -> {
+                var effect = CheckpointEffectType.byId(id);
+                yield effect == null ? null : effect.permission();
+            }
+        };
     }
 
     private static String pageFor(CosmeticCategory category) {

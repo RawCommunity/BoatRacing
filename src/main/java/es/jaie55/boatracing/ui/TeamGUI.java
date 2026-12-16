@@ -437,6 +437,7 @@ public class TeamGUI implements Listener {
             if (tid == null) return;
             Team team = plugin.getTeamManager().getTeams().stream().filter(t -> t.getId().toString().equals(tid)).findFirst().orElse(null);
             if (team == null) { p.closeInventory(); return; }
+            if (!team.isMember(p.getUniqueId()) && !p.hasPermission("boatracing.admin")) { p.closeInventory(); return; }
             boolean allowColor = plugin.getConfig().getBoolean("player-actions.allow-team-color", false);
             if (!allowColor && !p.hasPermission("boatracing.admin")) {
                 p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("team.color-restricted")));
@@ -476,6 +477,7 @@ public class TeamGUI implements Listener {
             if (tid == null) return;
             Team team = plugin.getTeamManager().getTeams().stream().filter(t -> t.getId().toString().equals(tid)).findFirst().orElse(null);
             if (team == null) { p.closeInventory(); return; }
+            if (!team.isMember(p.getUniqueId()) && !p.hasPermission("boatracing.admin")) { p.closeInventory(); return; }
             Material chosen = it.getType();
             boolean allowBoat = plugin.getConfig().getBoolean("player-actions.allow-set-boat", true);
             if (!allowBoat) {
@@ -1129,7 +1131,7 @@ public class TeamGUI implements Listener {
         } else if ("create".equals(action)) {
             if (plugin.getTeamManager().getTeamByMember(p.getUniqueId()).isPresent()) { 
                 p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("team.already-in-team"))); 
-                return null; 
+                return java.util.Collections.singletonList(AnvilGUI.ResponseAction.close()); 
             }
             boolean allowCreate = plugin.getConfig().getBoolean("player-actions.allow-team-create", true);
             if (!allowCreate) {

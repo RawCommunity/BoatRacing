@@ -112,19 +112,20 @@ public class PracticeStatsManager {
     }
 
     public synchronized void reload() {
-        cfg = new YamlConfiguration();
-        data.clear();
-
+        YamlConfiguration loaded = new YamlConfiguration();
         try {
             if (store != null) {
                 String raw = store.read(documentName);
                 if (raw != null && !raw.isBlank()) {
-                    cfg.loadFromString(raw);
+                    loaded.loadFromString(raw);
                 }
             }
         } catch (Exception e) {
-            plugin.getLogger().warning("Failed to load practice stats data: " + e.getMessage());
+            plugin.getLogger().warning("Failed to load practice stats data (keeping previous in-memory data): " + e.getMessage());
+            return;
         }
+        cfg = loaded;
+        data.clear();
 
         ConfigurationSection tracks = cfg.getConfigurationSection("tracks");
         if (tracks == null) return;

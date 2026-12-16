@@ -203,6 +203,7 @@ public class VoteGUI implements Listener {
     }
 
     private void handleAdminAction(Player p, String action, ItemMeta im) {
+        if (!p.hasPermission("boatracing.race.admin") && !p.hasPermission("boatracing.setup")) return;
         LinkedHashSet<String> selected = pendingOptionsByPlayer.computeIfAbsent(p.getUniqueId(), id -> new LinkedHashSet<>());
 
         switch (action) {

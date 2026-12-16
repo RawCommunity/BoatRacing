@@ -95,19 +95,20 @@ public final class PracticeGhostManager {
     }
 
     public synchronized void reload() {
-        cfg = new YamlConfiguration();
-        bestGhosts.clear();
-
+        YamlConfiguration loaded = new YamlConfiguration();
         try {
             if (store != null) {
                 String raw = store.read(documentName);
                 if (raw != null && !raw.isBlank()) {
-                    cfg.loadFromString(raw);
+                    loaded.loadFromString(raw);
                 }
             }
         } catch (Exception e) {
-            plugin.getLogger().warning("Failed to load practice ghost data: " + e.getMessage());
+            plugin.getLogger().warning("Failed to load practice ghost data (keeping previous in-memory data): " + e.getMessage());
+            return;
         }
+        cfg = loaded;
+        bestGhosts.clear();
 
         ConfigurationSection tracks = cfg.getConfigurationSection("tracks");
         if (tracks == null) return;

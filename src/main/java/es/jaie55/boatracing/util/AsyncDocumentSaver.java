@@ -20,6 +20,7 @@ public final class AsyncDocumentSaver {
     private volatile boolean dirty;
     private volatile boolean sync;
     private volatile boolean closed;
+    private final Object writeLock = new Object();
 
     public AsyncDocumentSaver(Plugin plugin, DocumentStore store, String documentName, String label) {
         this.plugin = plugin;
@@ -42,30 +43,37 @@ public final class AsyncDocumentSaver {
             dirty = false;
             return;
         }
-        if (closed) {
-            dirty = false;
-            return;
-        }
-        if (sync) {
-            writeNow(content);
-            return;
-        }
-        dirty = true;
-        long sequence = scheduled.incrementAndGet();
-        SchedulerCompat.runAsync(plugin, () -> {
-            if (closed) return; // shutdown already finished: the synchronous save wrote the latest state
-            executing.incrementAndGet();
-            try {
-                if (sequence < written.get()) return; // a newer snapshot is already on disk or queued
-                store.write(documentName, content);
-                written.set(sequence);
-                if (sequence >= scheduled.get()) dirty = false;
-            } catch (Exception exception) {
-                if (!closed) plugin.getLogger().warning("Failed to save " + label + ": " + exception.getMessage());
-            } finally {
-                executing.decrementAndGet();
+        synchronized (writeLock) {
+            if (closed) {
+                dirty = false;
+                return;
             }
-        });
+            if (sync) {
+                // Invalidate any older queued async snapshot before writing the newest state.
+                long sequence = scheduled.incrementAndGet();
+                writeNowLocked(content);
+                written.set(sequence);
+                return;
+            }
+            dirty = true;
+            long sequence = scheduled.incrementAndGet();
+            SchedulerCompat.runAsync(plugin, () -> {
+                synchronized (writeLock) {
+                    if (closed) return;
+                    if (sequence < written.get()) return;
+                    executing.incrementAndGet();
+                    try {
+                        store.write(documentName, content);
+                        written.set(sequence);
+                        if (sequence >= scheduled.get()) dirty = false;
+                    } catch (Exception exception) {
+                        if (!closed) plugin.getLogger().warning("Failed to save " + label + ": " + exception.getMessage());
+                    } finally {
+                        executing.decrementAndGet();
+                    }
+                }
+            });
+        }
     }
 
     /**
@@ -73,7 +81,9 @@ public final class AsyncDocumentSaver {
      * so the document store can be closed safely during shutdown.
      */
     public void close() {
-        closed = true;
+        synchronized (writeLock) {
+            closed = true;
+        }
         long deadline = System.currentTimeMillis() + 2000L;
         while (executing.get() > 0 && System.currentTimeMillis() < deadline) {
             try {
@@ -85,7 +95,7 @@ public final class AsyncDocumentSaver {
         }
     }
 
-    private void writeNow(String content) {
+    private void writeNowLocked(String content) {
         try {
             store.write(documentName, content);
             dirty = false;

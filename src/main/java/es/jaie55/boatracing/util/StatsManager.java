@@ -34,7 +34,19 @@ public class StatsManager {
     }
 
     public synchronized void reload() {
-        cfg = new YamlConfiguration();
+        YamlConfiguration loaded = new YamlConfiguration();
+        try {
+            if (store != null) {
+                String raw = store.read(documentName);
+                if (raw != null && !raw.isBlank()) {
+                    loaded.loadFromString(raw);
+                }
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Failed to load stats data (keeping previous in-memory data): " + e.getMessage());
+            return;
+        }
+        cfg = loaded;
         playerWins.clear();
         teamWins.clear();
         playerPositions.clear();
@@ -44,17 +56,6 @@ public class StatsManager {
         playerBestLapByTrack.clear();
         playerBestRaceByTrackLaps.clear();
         playerBestLapByTrackLaps.clear();
-
-        try {
-            if (store != null) {
-                String raw = store.read(documentName);
-                if (raw != null && !raw.isBlank()) {
-                    cfg.loadFromString(raw);
-                }
-            }
-        } catch (Exception e) {
-            plugin.getLogger().warning("Failed to load stats data: " + e.getMessage());
-        }
 
         readIntMap("playerWins", playerWins);
         readIntMap("teamWins", teamWins);

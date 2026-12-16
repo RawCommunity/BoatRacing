@@ -515,8 +515,18 @@ public class AdminGUI implements Listener {
             String tid = im.getPersistentDataContainer().get(KEY_TEAM_ID, org.bukkit.persistence.PersistentDataType.STRING);
             if (tid == null) return;
             Team t = getTeam(UUID.fromString(tid)); if (t == null) return;
-            plugin.getTeamManager().getTeamByMember(target.getUniqueId()).ifPresent(prev -> prev.removeMember(target.getUniqueId()));
+            Team previousTeam = plugin.getTeamManager().getTeamByMember(target.getUniqueId()).orElse(null);
+            if (previousTeam != null && previousTeam.getId().equals(t.getId())) {
+                openPlayerView(p, target); return;
+            }
+            if (!t.isMember(target.getUniqueId())
+                    && t.getMembers().size() >= plugin.getTeamManager().getMaxMembers()) {
+                p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.team-full", "max", String.valueOf(plugin.getTeamManager().getMaxMembers()))));
+                return;
+            }
+            if (previousTeam != null) previousTeam.removeMember(target.getUniqueId());
             if (!plugin.getTeamManager().addMember(t, target.getUniqueId())) {
+                if (previousTeam != null) previousTeam.addMember(target.getUniqueId());
                 p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.team-full", "max", String.valueOf(plugin.getTeamManager().getMaxMembers()))));
                 return;
             }
@@ -767,16 +777,24 @@ public class AdminGUI implements Listener {
         }
         if ("add".equals(action)) {
             if (input.isEmpty()) return Collections.singletonList(AnvilGUI.ResponseAction.close());
-            OfflinePlayer off = Bukkit.getOfflinePlayer(input);
+            OfflinePlayer off = es.jaie55.boatracing.util.OfflinePlayerCache.byName(input);
             if (off == null || off.getUniqueId() == null) {
                 p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.player-not-found")));
                 return Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(input));
             }
-            if (plugin.getTeamManager().getTeamByMember(off.getUniqueId()).isPresent()) {
-                plugin.getTeamManager().getTeamByMember(off.getUniqueId()).ifPresent(prev -> prev.removeMember(off.getUniqueId()));
+            Team previousTeam = plugin.getTeamManager().getTeamByMember(off.getUniqueId()).orElse(null);
+            if (previousTeam != null && previousTeam.getId().equals(t.getId())) {
+                return Collections.singletonList(AnvilGUI.ResponseAction.close());
             }
+            if (!t.isMember(off.getUniqueId())
+                    && t.getMembers().size() >= plugin.getTeamManager().getMaxMembers()) {
+                p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.team-full", "max", String.valueOf(plugin.getTeamManager().getMaxMembers()))));
+                return Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(input));
+            }
+            if (previousTeam != null) previousTeam.removeMember(off.getUniqueId());
             if (!plugin.getTeamManager().addMember(t, off.getUniqueId())) {
-                p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.team-full", "max", plugin.getTeamManager().getMaxMembers())));
+                if (previousTeam != null) previousTeam.addMember(off.getUniqueId());
+                p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.team-full", "max", String.valueOf(plugin.getTeamManager().getMaxMembers()))));
                 return Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(input));
             }
             plugin.getTeamManager().save();

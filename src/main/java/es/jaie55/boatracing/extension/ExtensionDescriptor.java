@@ -40,24 +40,46 @@ public record ExtensionDescriptor(String name, String version, String main, int 
         List<PermissionEntry> permissions = new ArrayList<>();
         ConfigurationSection permissionSection = yml.getConfigurationSection("permissions");
         if (permissionSection != null) {
-            for (String key : permissionSection.getKeys(false)) {
-                ConfigurationSection node = permissionSection.getConfigurationSection(key);
-                String permissionName = node != null ? node.getString("name", key) : key;
-                if (permissionName == null || permissionName.isBlank()) continue;
-                String permissionDescription = node != null ? node.getString("description", "") : "";
-                PermissionDefault defaultLevel = PermissionDefault.OP;
-                if (node != null) {
-                    String raw = node.getString("default", "op");
-                    try {
-                        PermissionDefault parsed = PermissionDefault.getByName(raw);
-                        if (parsed != null) defaultLevel = parsed;
-                    } catch (Throwable ignored) {
-                        defaultLevel = PermissionDefault.OP;
-                    }
-                }
-                permissions.add(new PermissionEntry(permissionName, permissionDescription, defaultLevel));
-            }
+            collectPermissions(permissionSection, "", permissions);
         }
         return new ExtensionDescriptor(name, version, main, apiVersion, yml.getString("description", ""), permissions);
+    }
+
+    /**
+     * Collects dotted permission nodes. Bukkit's YAML paths split keys on '.', so a declaration
+     * like {@code boatracing.party.use} is nested as boatracing → party → use and cannot be read
+     * with {@code getKeys(false)} on the permissions section (it would only return "boatracing").
+     */
+    private static void collectPermissions(ConfigurationSection section, String prefix,
+                                           List<PermissionEntry> out) {
+        for (String key : section.getKeys(false)) {
+            String path = prefix.isEmpty() ? key : prefix + "." + key;
+            ConfigurationSection node = section.getConfigurationSection(key);
+            if (node == null) {
+                String description = section.getString(key);
+                if (description != null) {
+                    out.add(new PermissionEntry(path, description, PermissionDefault.OP));
+                }
+                continue;
+            }
+            boolean declaresPermission = node.contains("description") || node.contains("default")
+                    || node.contains("name") || node.contains("children");
+            if (!declaresPermission) {
+                collectPermissions(node, path, out);
+                continue;
+            }
+            String permissionName = node.getString("name", path);
+            if (permissionName == null || permissionName.isBlank()) continue;
+            String permissionDescription = node.getString("description", "");
+            PermissionDefault defaultLevel = PermissionDefault.OP;
+            String raw = node.getString("default", "op");
+            try {
+                PermissionDefault parsed = PermissionDefault.getByName(raw);
+                if (parsed != null) defaultLevel = parsed;
+            } catch (Throwable ignored) {
+                defaultLevel = PermissionDefault.OP;
+            }
+            out.add(new PermissionEntry(permissionName, permissionDescription, defaultLevel));
+        }
     }
 }

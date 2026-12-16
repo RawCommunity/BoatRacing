@@ -5,13 +5,14 @@ import es.jaie55.boatracing.api.extension.ExtensionScheduler;
 import es.jaie55.boatracing.util.SchedulerCompat;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Folia-aware scheduler exposed to extensions. Tracks its tasks so they can be cancelled on disable. */
 public final class ExtensionSchedulerImpl implements ExtensionScheduler {
 
     private final BoatRacingPlugin plugin;
-    private final List<TaskHandle> handles = new ArrayList<>();
+    private final Set<TaskHandle> handles = ConcurrentHashMap.newKeySet();
 
     ExtensionSchedulerImpl(BoatRacingPlugin plugin) {
         this.plugin = plugin;
@@ -19,12 +20,12 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
 
     @Override
     public TaskHandle runNow(Runnable task) {
-        return track(wrap(SchedulerCompat.runNow(plugin, task)));
+        return trackOneShot(r -> SchedulerCompat.runNow(plugin, r), task);
     }
 
     @Override
     public TaskHandle runLater(Runnable task, long delayTicks) {
-        return track(wrap(SchedulerCompat.runLater(plugin, task, delayTicks)));
+        return trackOneShot(r -> SchedulerCompat.runLater(plugin, r, delayTicks), task);
     }
 
     @Override
@@ -34,7 +35,7 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
 
     @Override
     public TaskHandle runAsync(Runnable task) {
-        return track(wrap(SchedulerCompat.runAsync(plugin, task)));
+        return trackOneShot(r -> SchedulerCompat.runAsync(plugin, r), task);
     }
 
     @Override
@@ -44,12 +45,12 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
 
     @Override
     public TaskHandle runAtLocation(Runnable task, org.bukkit.Location location) {
-        return track(wrap(SchedulerCompat.runAtLocation(plugin, location, task)));
+        return trackOneShot(r -> SchedulerCompat.runAtLocation(plugin, location, r), task);
     }
 
     /** Cancels every task the extension scheduled. Called when the extension is disabled. */
     public void cancelAll() {
-        for (TaskHandle handle : handles) {
+        for (TaskHandle handle : new ArrayList<>(handles)) {
             try {
                 handle.cancel();
             } catch (Throwable ignored) {
@@ -61,6 +62,55 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
     private TaskHandle track(TaskHandle handle) {
         handles.add(handle);
         return handle;
+    }
+
+    private TaskHandle trackOneShot(java.util.function.Function<Runnable, SchedulerCompat.TaskHandle> scheduler,
+                                    Runnable task) {
+        OneShot oneShot = new OneShot(task);
+        SchedulerCompat.TaskHandle raw = scheduler.apply(oneShot);
+        TaskHandle handle = wrap(raw);
+        handles.add(handle);
+        oneShot.attach(handle);
+        return handle;
+    }
+
+    private final class OneShot implements Runnable {
+        private final Runnable task;
+        private TaskHandle handle;
+        private boolean done;
+
+        private OneShot(Runnable task) {
+            this.task = task;
+        }
+
+        @Override
+        public void run() {
+            try {
+                task.run();
+            } finally {
+                TaskHandle toRemove;
+                synchronized (this) {
+                    done = true;
+                    toRemove = handle;
+                }
+                if (toRemove != null) handles.remove(toRemove);
+            }
+        }
+
+        private void attach(TaskHandle handle) {
+            boolean alreadyDone;
+            synchronized (this) {
+                this.handle = handle;
+                alreadyDone = done;
+            }
+            if (alreadyDone) {
+                handles.remove(handle);
+                try {
+                    handle.cancel();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     private static TaskHandle wrap(SchedulerCompat.TaskHandle handle) {

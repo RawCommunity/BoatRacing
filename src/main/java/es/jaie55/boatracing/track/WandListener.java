@@ -2,6 +2,8 @@ package es.jaie55.boatracing.track;
 
 import es.jaie55.boatracing.BoatRacingPlugin;
 import es.jaie55.boatracing.track.TrackConfig;
+import es.jaie55.boatracing.util.ParticleResolver;
+import es.jaie55.boatracing.util.SchedulerCompat;
 import es.jaie55.boatracing.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -23,6 +25,7 @@ public class WandListener implements Listener {
     public void onInteract(PlayerInteractEvent e) {
         if (e.getItem() == null) return;
         if (!SelectionManager.isWand(e.getItem())) return;
+        if (!e.getPlayer().hasPermission("boatracing.setup")) return;
         // Shift+click on Redstone Lamp: add/remove start light
         if (e.getPlayer().isSneaking() && e.getClickedBlock() != null
                 && e.getClickedBlock().getType() == Material.REDSTONE_LAMP) {
@@ -96,9 +99,12 @@ public class WandListener implements Listener {
             BlockData lit = Bukkit.createBlockData("minecraft:redstone_lamp[lit=true]");
             lamp.setBlockData(lit);
         } catch (Exception ignored) {}
-        Particle particle = added ? Particle.VILLAGER_HAPPY : Particle.SMOKE_NORMAL;
-        lamp.getWorld().spawnParticle(particle, lamp.getLocation().add(0.5, 0.5, 0.5), 12, 0.4, 0.4, 0.4, 0);
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        Particle particle = ParticleResolver.resolveOr(added ? "HAPPY_VILLAGER" : "SMOKE", Particle.END_ROD);
+        try {
+            lamp.getWorld().spawnParticle(particle, lamp.getLocation().add(0.5, 0.5, 0.5), 12, 0.4, 0.4, 0.4, 0);
+        } catch (Throwable ignored) {
+        }
+        SchedulerCompat.runLater(plugin, () -> {
             try {
                 BlockData unlit = Bukkit.createBlockData("minecraft:redstone_lamp[lit=false]");
                 lamp.setBlockData(unlit);
