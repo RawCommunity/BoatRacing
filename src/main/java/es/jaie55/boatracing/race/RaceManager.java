@@ -281,6 +281,13 @@ public class RaceManager {
     public boolean isRaceVehicle(org.bukkit.entity.Entity entity) {
         return entity != null && raceVehicleIds.contains(entity.getUniqueId());
     }
+
+    /** @return true when the entity is the race boat currently assigned to this player. */
+    public boolean isOwnRaceVehicle(java.util.UUID playerId, org.bukkit.entity.Entity entity) {
+        if (playerId == null || entity == null) return false;
+        java.util.UUID vehicleId = raceVehicleByPlayer.get(playerId);
+        return vehicleId != null && vehicleId.equals(entity.getUniqueId());
+    }
     public boolean shouldPreventVehicleExit(UUID playerId) {
         if (playerId == null) return false;
         RaceState st = states.get(playerId);

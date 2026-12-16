@@ -52,6 +52,8 @@
 - **Shell offhand shields**: shells equipped in the offhand are no longer thrown there; they block incoming party attacks and consume one charge (Green Shell/Red Shell = 1, Triple Green Shell = 3). The shield protects against shells, traps, fake boxes, bombs, lightning, Blooper and Super Star collisions.
 - **Super Star**: the star now applies continuous forward push throughout its full duration, makes the racer fully invulnerable (`setInvulnerable` plus all ability-immunity checks, restoring the previous state when it ends/cleans up) and stuns other racers it collides with using the banana spin-out.
 - **Docs and validation**: README, CHANGELOG and CHECKLIST plus the local `party/` docs record these follow-up fixes.
+- **Boat mount protection**: `VehicleEnterEvent` and boat `PlayerInteractEntityEvent` now cancel a player trying to mount another player's boat — including race-spawned boats owned by another racer, boats already carrying another player, and direct boat-to-boat switching while already riding a vehicle.
+- **Offhand shell interaction**: offhand shell right-click/entity clicks now cancel the interact event for both air and blocks, reading the held item strictly from the used hand, so vanilla never throws/consumes the shield and left/right click cannot turn the offhand shell into a normal projectile.
 
 ### Added
 - **Setup editing suite**: `/boatracing setup undo|redo|copy|paste [dx dy dz]|validate` with a shared history for checkpoints, finish, pit and extension data such as item boxes; `setup show` entries are clickable and `setup validate` reports problems (missing start/finish, tiny gates, duplicated boxes...) with actionable hints.

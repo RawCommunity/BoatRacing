@@ -677,6 +677,26 @@ public class BoatRacingPlugin extends JavaPlugin {
         return null;
     }
 
+    /** True when this player must not mount the target boat/raft (another user's boat). */
+    private boolean shouldBlockBoatMount(org.bukkit.entity.Player player, org.bukkit.entity.Entity target) {
+        if (player == null || target == null) return false;
+        String type = target.getType().name();
+        if (!type.endsWith("BOAT") && !type.endsWith("RAFT")) return false;
+        org.bukkit.entity.Entity current = player.getVehicle();
+        if (current != null && current.getUniqueId().equals(target.getUniqueId())) return false;
+        // Never enter a race-spawned boat assigned to another racer.
+        for (RaceManager rm : getAllRaceManagers()) {
+            if (rm == null) continue;
+            if (rm.isRaceVehicle(target) && !rm.isOwnRaceVehicle(player.getUniqueId(), target)) return true;
+        }
+        // Never enter a boat that already carries another player.
+        for (org.bukkit.entity.Entity passenger : target.getPassengers()) {
+            if (passenger instanceof Player other && !other.getUniqueId().equals(player.getUniqueId())) return true;
+        }
+        // A player already riding a boat must not switch directly into another boat.
+        return current != null;
+    }
+
     private boolean openVotedTrackRegistration(String trackName) {
         if (!trackExistsForRace(trackName)) return false;
         RaceManager rm = getOrCreateRaceSession(trackName);
@@ -995,6 +1015,20 @@ public class BoatRacingPlugin extends JavaPlugin {
             // Race boats must never be broken by thrown items, arrows or other projectiles
             // (snowballs, eggs, tridents...): party shells and ordinary throwables would
             // otherwise destroy the victim's boat and leave them unable to finish.
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+            public void onVehicleEnter(org.bukkit.event.vehicle.VehicleEnterEvent e) {
+                if (!(e.getEntered() instanceof Player p)) return;
+                if (!shouldBlockBoatMount(p, e.getVehicle())) return;
+                e.setCancelled(true);
+                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.9f);
+            }
+
+            @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+            public void onBoatInteract(org.bukkit.event.player.PlayerInteractEntityEvent e) {
+                if (!shouldBlockBoatMount(e.getPlayer(), e.getRightClicked())) return;
+                e.setCancelled(true);
+            }
+
             @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
             public void onRaceBoatVehicleDamage(org.bukkit.event.vehicle.VehicleDamageEvent e) {
                 if (isActiveRaceVehicle(e.getVehicle())) e.setCancelled(true);
