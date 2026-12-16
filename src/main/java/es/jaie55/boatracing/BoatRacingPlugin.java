@@ -636,6 +636,47 @@ public class BoatRacingPlugin extends JavaPlugin {
         return false;
     }
 
+    /** Teleports a reconnecting player back to their saved pre-race location, retrying if needed. */
+    private void scheduleCrashRecoveryReturn(org.bukkit.entity.Player player,
+                                             org.bukkit.Location back,
+                                             int retriesLeft) {
+        if (player == null || back == null || back.getWorld() == null) return;
+        long delay = retriesLeft == 2 ? 10L : 20L;
+        SchedulerCompat.runLater(this, () -> {
+            if (!player.isOnline()) return;
+            try {
+                if (player.isInsideVehicle()) player.leaveVehicle();
+            } catch (Throwable ignored) {
+            }
+            boolean teleported;
+            try {
+                teleported = player.teleport(back);
+            } catch (Throwable throwable) {
+                teleported = false;
+            }
+            boolean arrived = teleported
+                    && player.getWorld() != null
+                    && player.getWorld().equals(back.getWorld())
+                    && player.getLocation().distanceSquared(back) <= 4.0;
+            if (arrived) {
+                crashRecoveryStore.remove(player.getUniqueId());
+                player.sendMessage(Text.colorize(prefix + msg().get("race.recovery.returned")));
+                return;
+            }
+            if (retriesLeft > 0) scheduleCrashRecoveryReturn(player, back, retriesLeft - 1);
+        }, delay);
+    }
+
+    private org.bukkit.entity.Player findOnlinePlayerIgnoreCase(String name) {
+        if (name == null || name.isBlank()) return null;
+        org.bukkit.entity.Player exact = Bukkit.getPlayerExact(name);
+        if (exact != null) return exact;
+        for (org.bukkit.entity.Player online : Bukkit.getOnlinePlayers()) {
+            if (online.getName() != null && online.getName().equalsIgnoreCase(name)) return online;
+        }
+        return null;
+    }
+
     private boolean openVotedTrackRegistration(String trackName) {
         if (!trackExistsForRace(trackName)) return false;
         RaceManager rm = getOrCreateRaceSession(trackName);
@@ -908,14 +949,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                 if (crashRecoveryStore == null) return;
                 org.bukkit.Location back = crashRecoveryStore.peek(e.getPlayer().getUniqueId());
                 if (back == null || back.getWorld() == null) return;
-                org.bukkit.entity.Player player = e.getPlayer();
-                SchedulerCompat.runLater(BoatRacingPlugin.this, () -> {
-                    if (!player.isOnline()) return;
-                    if (player.teleport(back)) {
-                        crashRecoveryStore.remove(player.getUniqueId());
-                        player.sendMessage(Text.colorize(prefix + msg().get("race.recovery.returned")));
-                    }
-                }, 5L);
+                scheduleCrashRecoveryReturn(e.getPlayer(), back, 2);
             }
 
             @org.bukkit.event.EventHandler
@@ -1813,20 +1847,31 @@ public class BoatRacingPlugin extends JavaPlugin {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        // Check for a targeted player (last argument).
+        // Check for a targeted player (last argument: -p:<player> or -p <player>).
         Player other = null;
-        if (sender.hasPermission("boatracing.admin") && args.length != 0) {
-            String a = args[args.length - 1];
-            if (a.startsWith("-p:")) {
-                String target = a.substring(3);
-                other = org.bukkit.Bukkit.getPlayerExact(target);
-                // If the player was not found (or is offline)
-                if (other==null) {
-                    sender.sendMessage(Text.colorize(prefix + msg().get("stats.player-not-found", "player", target)));
+        if (args.length != 0) {
+            String targetName = null;
+            int removeCount = 0;
+            String last = args[args.length - 1];
+            if (last != null && last.startsWith("-p:")) {
+                targetName = last.substring(3);
+                removeCount = 1;
+            } else if (args.length >= 2 && args[args.length - 2] != null
+                    && args[args.length - 2].equalsIgnoreCase("-p")) {
+                targetName = last;
+                removeCount = 2;
+            }
+            if (targetName != null) {
+                if (!sender.hasPermission("boatracing.admin")) {
+                    sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                     return true;
                 }
-                // Remove the last argument from the array.
-                args = java.util.Arrays.copyOf(args, args.length - 1);
+                other = findOnlinePlayerIgnoreCase(targetName);
+                if (other == null) {
+                    sender.sendMessage(Text.colorize(prefix + msg().get("stats.player-not-found", "player", targetName)));
+                    return true;
+                }
+                args = java.util.Arrays.copyOf(args, args.length - removeCount);
             }
         }
 
@@ -2459,6 +2504,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         }
                         // Save current participants and mode before stopping
                         boolean wasParty = rm.isPartyMode();
+                        java.util.Map<java.util.UUID, org.bukkit.Location> savedPreLobby = rm.snapshotPreLobbyLocations();
                         java.util.Set<java.util.UUID> previousRegs = new java.util.LinkedHashSet<>(rm.getRegistered());
                         java.util.Set<java.util.UUID> previousParts = new java.util.LinkedHashSet<>(rm.getParticipants());
                         java.util.Set<java.util.UUID> allPrevious = new java.util.LinkedHashSet<>();
@@ -2480,7 +2526,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         for (java.util.UUID id : allPrevious) {
                             org.bukkit.entity.Player rp = org.bukkit.Bukkit.getPlayer(id);
                             if (rp != null && rp.isOnline()) {
-                                if (rm.join(rp)) rejoined++;
+                                if (rm.join(rp, savedPreLobby.get(id))) rejoined++;
                             }
                         }
                         // Force-start the race

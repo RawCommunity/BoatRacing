@@ -599,9 +599,9 @@ public class RaceManager {
                     PracticeStatsManager stats = plugin.getPracticeStatsManager();
                     if (stats != null) {
                         PracticeStatsManager.PracticeUpdate update = stats.recordSector(p.getUniqueId(), getTrackName(), cpIndex, sectorMillis);
-                        sendPracticeSectorFeedback(p, lapNumber, cpIndex, update);
+                        if (!denseCheckpoints) sendPracticeSectorFeedback(p, lapNumber, cpIndex, update);
                     }
-                } else {
+                } else if (!denseCheckpoints) {
                     Map<Integer, Long> lapMap = sectorLeaderTimes.computeIfAbsent(lapNumber, k -> new HashMap<>());
                     if (!lapMap.containsKey(cpIndex)) {
                         lapMap.put(cpIndex, nowMs);
@@ -1125,8 +1125,10 @@ public class RaceManager {
         for (Player participant : participants) {
             if (participant == null) continue;
             Location home = preLobbyLocations.get(participant.getUniqueId());
-            homes.put(participant.getUniqueId(), home != null ? home : participant.getLocation());
+            if (home == null) home = plugin.getCrashRecoveryStore().peek(participant.getUniqueId());
+            if (home != null && home.getWorld() != null) homes.put(participant.getUniqueId(), home);
         }
+        if (homes.isEmpty()) return;
         plugin.getCrashRecoveryStore().persist(homes, getTrackName());
     }
 
@@ -2118,7 +2120,7 @@ public class RaceManager {
             "cmd", cmd,
             "label", "boatracing");
 
-        broadcast(color(line));
+        broadcastClickableLine(line, cmd, cmd);
         broadcast(color(plugin.msg().get("race.registration.closes-in", "seconds", String.valueOf(seconds))));
 
         registrationTask = SchedulerCompat.runTimer(plugin, new Runnable() {
@@ -2150,13 +2152,24 @@ public class RaceManager {
     }
 
     public boolean join(Player p) {
+        return join(p, null);
+    }
+
+    /** @param preservedPreLobby original pre-race location to keep when re-joining after a restart */
+    public boolean join(Player p, Location preservedPreLobby) {
         if (!registering || running) return false;
         if (!registered.add(p.getUniqueId())) {
             p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.already-joined")));
             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.8f);
             return false;
         }
-        capturePreLobbyLocation(p);
+        if (preservedPreLobby != null && preservedPreLobby.getWorld() != null) {
+            preLobbyLocations.put(p.getUniqueId(), preservedPreLobby.clone());
+            preLobbyBackExpiresAt.remove(p.getUniqueId());
+            cancelBackExpiryTask(p.getUniqueId());
+        } else {
+            capturePreLobbyLocation(p);
+        }
         teleportToLobbyIfEnabled(p);
         p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.joined", "laps", String.valueOf(totalLaps))));
         p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
@@ -2528,6 +2541,17 @@ public class RaceManager {
         preLobbyLocations.put(p.getUniqueId(), p.getLocation().clone());
         preLobbyBackExpiresAt.remove(p.getUniqueId());
         cancelBackExpiryTask(p.getUniqueId());
+    }
+
+    /** Snapshot of original pre-race locations, used to keep them across /race restart. */
+    public Map<UUID, Location> snapshotPreLobbyLocations() {
+        Map<UUID, Location> snapshot = new HashMap<>();
+        for (Map.Entry<UUID, Location> entry : preLobbyLocations.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                snapshot.put(entry.getKey(), entry.getValue().clone());
+            }
+        }
+        return snapshot;
     }
 
     private void teleportToLobbyIfEnabled(Player p) {
@@ -3688,6 +3712,32 @@ public class RaceManager {
                 continue;
             }
             p.sendMessage(msg);
+        }
+    }
+
+    /** Broadcasts a chat line where the command segment is clickable and runs the command. */
+    private void broadcastClickableLine(String legacyLine, String legacyCommand, String command) {
+        net.kyori.adventure.text.Component lineComponent;
+        int idx = legacyLine.indexOf(legacyCommand);
+        if (idx >= 0) {
+            lineComponent = net.kyori.adventure.text.Component.empty();
+            if (idx > 0) lineComponent = lineComponent.append(es.jaie55.boatracing.util.Text.c(legacyLine.substring(0, idx)));
+            lineComponent = lineComponent.append(es.jaie55.boatracing.util.Text.cmd(legacyCommand, command));
+            if (idx + legacyCommand.length() < legacyLine.length()) {
+                lineComponent = lineComponent.append(es.jaie55.boatracing.util.Text.c(legacyLine.substring(idx + legacyCommand.length())));
+            }
+        } else {
+            lineComponent = es.jaie55.boatracing.util.Text.cmd(legacyLine, command);
+        }
+        boolean globalMode = this.registering || "global".equalsIgnoreCase(this.broadcastMode);
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            UUID playerId = p.getUniqueId();
+            if (!globalMode
+                    && !states.containsKey(playerId)
+                    && !countdownLockedParticipants.contains(playerId)) {
+                continue;
+            }
+            p.sendMessage(lineComponent);
         }
     }
 

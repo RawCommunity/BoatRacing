@@ -21,6 +21,9 @@ README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 	- Make `startRaceSafely` fail and verify the full teardown runs and players are not left in race state.
 	- During countdown verify `/boatracing race back` and `race spectate` are rejected.
 	- Join spectate as a non-participant and verify the chat message shows `/boatracing race spectate leave` (no literal `{label}` placeholder).
+	- Open registration and verify the `/boatracing race join <track>` text in the announcement is clickable and runs the join command directly (hover shows the command).
+	- As an admin, test `/boatracing stats -p:<player>` and `/boatracing stats -p <player>` (also with different name casing) and verify the target is resolved; non-admins are denied; console works with the same trailing flag.
+	- Run `/boatracing race restart` during a running party race, then stop/restart the server mid-race: verify the original pre-race location is preserved (not overwritten with the track position) and on reconnect the player is actually teleported there before the “returned” message appears; force a failed teleport and verify recovery retries/keeps the entry.
 	- In an active race/party race with 2+ racers, throw snowballs, eggs, arrows or tridents and use party shells (`shell`, `shell_triple`, `shell_red`) at another racer's boat: the boat must **not** break or drop as an item, the victim stays in the boat, and only the intended slow/knockback effects apply.
 	- Forfeit after finishing and verify the racer stays finished, returns to finish, then lobby/return-after-end applies; SimpleScore restored and not re-hidden.
 	- Leave practice during countdown and disconnect in practice/countdown: verify `RaceStopEvent`/state cleanup and no stuck recovery; practice never writes competitive records.
@@ -42,14 +45,18 @@ README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 	- Verify extension placeholders resolve before null-player guard (playerless extension placeholder works).
 	- Verify `YamlFileDocumentStore` temp files use collision-safe prefix; track save failures are logged.
 - Party abilities, potions and fields:
-	- Boo steals only one item unit and does nothing to a Starred rival; verify messages.
-	- Make item `use()` fail and verify dropping the item still performs a normal drop; offhand use (right-click/entity click) works and can never place an item as a block.
+	- Boo steals only one item unit and does nothing to a Starred rival; verify messages. Verify the stolen item cannot be used for about 1 second after the steal even if right-click is held (action-bar cooldown shows the grace).
+	- Right-click mode (`settings.drop-only: false`): pressing Q or dragging an ability item out is cancelled (item stays in inventory and is not consumed). In drop-only mode, a failed `use()` allows the normal drop. Offhand use (right-click/entity click) works for non-shell items and can never place an item as a block.
+	- Shells in the offhand (F swap): `shell`/`shell_red` block one incoming attack, `shell_triple` blocks three; right-clicking with a shell in the offhand does not throw it; main-hand right-click still launches shells; attacks blocked include shells, traps, fake boxes, bombs, lightning, Blooper and Star collision.
+	- Super Star: verify the forward push continues during the whole `tuning.star-seconds` duration (not only the initial impulse), the racer is immune to every ability/projectile/trap/steal and takes no vanilla damage during the star, and colliding with another racer stuns them like a banana; verify invulnerability is restored after expiry/finish/forfeit/cleanup.
+	- Passing through two boxes and crossing the finish line must not award an extra item beyond the two box items (no final-lap last-checkpoint or nearby-checkpoint grant; one item per box).
 	- Spin-out: verify boat yaw restored, `occupiedDeceleration` not forced to 0, unrelated Slowness potion is not removed; apply Slowness/Speed/Blindness from abilities, then cleanup/forget/race cleanup and verify previous potion state restored (no leaked effects).
 	- Trap trigger, fake-box trigger and bomb blast use horizontal distance with ±2.5 vertical tolerance; tune `trap-slow-seconds` and verify applied; traps/fake boxes/bombs ignore owner and other tracks/sessions; fake boxes respect facing/height.
 	- Battle elimination deferred; balloon respawn only after token/session still valid; overlapping effects extend correctly; shells only hit live racers; boat speed restoration survives boat switches.
 - Party boxes, HUD, points and i18n:
 	- Reload/stop `ItemBoxManager`: visuals and cooldowns cleared; `boxes.display.enabled: false` removes existing visuals; cooldowns reset per race; box grants validate world and visuals; concurrent map in use.
 	- Collect boxes during party race only; preview works in setup; normal races/practice show nothing.
+	- On an AutoTrace track with many checkpoints (50+ / `racing.checkpoint-chat-threshold`), verify `Sector N Vuelta ...` gap chat and practice sector chat are suppressed while checkpoint progress remains in the action bar/sidebar and practice sector stats still record.
 	- Actionbar includes per-ability cooldown; roulette/deferred spawn tokens invalidated after finish/stop; `cleanup()` invalidates pending action tokens.
 	- Delete `players` section from party points document and run `/boatracing party reload`: existing points are not wiped.
 	- Force an exception during extension disable: `PartyExtension.onDisable` still completes.

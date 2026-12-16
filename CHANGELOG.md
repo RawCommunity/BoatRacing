@@ -41,6 +41,18 @@
 - **Race boat projectile protection**: race-spawned boats now cancel `VehicleDamageEvent` and generic `EntityDamageEvent` damage while tracked, so snowballs, eggs, arrows, tridents and party shells never destroy a racer's boat; party shells also cancel their vanilla `ProjectileHitEvent` impact after resolving their custom hit.
 - **Spectate message placeholder**: `race.spectate.joined` now receives the `label` placeholder, so the chat message shows `/boatracing race spectate leave` instead of a literal `{label}`.
 
+### Fixed (26.4 post-release follow-up)
+- **Crash recovery and race restart**: `/boatracing race restart` snapshots each participant's original pre-race location before stopping and restores it when re-joining, instead of overwriting it with the current track position; `persistRecoveryLocations` reuses an existing recovery entry rather than falling back to the race grid; reconnecting players are dismounted, teleported to the saved location, and the return is verified (with retries) before `race-recovery.yml` is cleared and the “returned” message is shown.
+- **Clickable registration announcement**: the `/boatracing race join <track>` segment in the race-open broadcast is now a clickable Adventure component that runs the join command when clicked (hover shows the command).
+- **Admin `-p:` target flag**: the trailing target flag accepts both `-p:<player>` and `-p <player>`, resolves online names case-insensitively, rejects non-admins cleanly, and is documented with examples (`/boatracing stats -p:<player>`).
+- **One item per box / no finish item**: the final checkpoint on the final lap no longer grants a checkpoint item; box pickups suppress nearby checkpoint grants (2.5s window and 8-block radius) so crossing boxes/finish cannot add an extra item.
+- **Right-click items cannot be dropped with Q**: when `settings.drop-only` is false, `PlayerDropItemEvent` is cancelled for ability items so Q/dragging cannot throw them away or consume them; drop-only servers keep Q activation.
+- **Dense AutoTrace sector chat**: on tracks with at least `racing.checkpoint-chat-threshold` checkpoints, per-sector gap broadcasts (`race.sector-gap`) and practice sector chat are suppressed while progress stays in the action bar/sidebar and practice sector stats still record.
+- **Boo steal grace**: stealing an item with Boo applies a 1-second use grace (shown in the action-bar cooldown) so holding right-click cannot use the stolen item immediately.
+- **Shell offhand shields**: shells equipped in the offhand are no longer thrown there; they block incoming party attacks and consume one charge (Green Shell/Red Shell = 1, Triple Green Shell = 3). The shield protects against shells, traps, fake boxes, bombs, lightning, Blooper and Super Star collisions.
+- **Super Star**: the star now applies continuous forward push throughout its full duration, makes the racer fully invulnerable (`setInvulnerable` plus all ability-immunity checks, restoring the previous state when it ends/cleans up) and stuns other racers it collides with using the banana spin-out.
+- **Docs and validation**: README, CHANGELOG and CHECKLIST plus the local `party/` docs record these follow-up fixes.
+
 ### Added
 - **Setup editing suite**: `/boatracing setup undo|redo|copy|paste [dx dy dz]|validate` with a shared history for checkpoints, finish, pit and extension data such as item boxes; `setup show` entries are clickable and `setup validate` reports problems (missing start/finish, tiny gates, duplicated boxes...) with actionable hints.
 - **Race economy (optional Vault)**: `race.economy.enabled/entry-fee/refund-on-cancel/prizes` charges participants when the race starts, pays per-position prizes, refunds cancelled races and sends back players who cannot pay.
