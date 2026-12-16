@@ -67,7 +67,7 @@ public class TrackLibrary {
         String clean = sanitize(name);
         File f = new File(tracksDir, clean + ".yml");
         if (!f.exists()) return false;
-        if (plugin.isTrackSessionBusy(clean)) return false;
+        if (plugin.isSharedTrackConfigBusy() || plugin.isTrackSessionBusy(clean)) return false;
         plugin.discardInactiveRaceSession(clean);
         boolean deletingCurrent = current != null && current.equalsIgnoreCase(clean);
         if (!f.delete()) return false;
@@ -87,6 +87,8 @@ public class TrackLibrary {
 
         File oldFile = new File(tracksDir, oldClean + ".yml");
         if (!oldFile.exists()) return false;
+        if (plugin.isSharedTrackConfigBusy() || plugin.isTrackSessionBusy(oldClean)
+                || plugin.isTrackSessionBusy(newClean)) return false;
 
         if (oldClean.equalsIgnoreCase(newClean)) {
             if (current != null && current.equalsIgnoreCase(oldClean)) {
@@ -101,6 +103,8 @@ public class TrackLibrary {
 
         try {
             Files.move(oldFile.toPath(), newFile.toPath());
+            plugin.discardInactiveRaceSession(oldClean);
+            plugin.discardInactiveRaceSession(newClean);
             if (current != null && current.equalsIgnoreCase(oldClean)) {
                 current = newClean;
                 trackConfig.setBackingFile(newFile);
@@ -119,7 +123,7 @@ public class TrackLibrary {
         String clean = sanitize(name);
         File f = new File(tracksDir, clean + ".yml");
         if (!f.exists()) return false;
-        if (plugin.isTrackSessionBusy(clean)) return false;
+        if (plugin.isSharedTrackConfigBusy() || plugin.isTrackSessionBusy(clean)) return false;
         if (current != null && !current.equalsIgnoreCase(clean)) {
             if (plugin.isTrackSessionBusy(current)) return false;
             plugin.discardInactiveRaceSession(current);
@@ -136,13 +140,13 @@ public class TrackLibrary {
     public boolean saveAs(String name) {
         String clean = sanitize(name);
         File f = new File(tracksDir, clean + ".yml");
-        if (plugin.isTrackSessionBusy(clean)) return false;
+        if (plugin.isSharedTrackConfigBusy() || plugin.isTrackSessionBusy(clean)) return false;
         if (current != null) {
             if (plugin.isTrackSessionBusy(current)) return false;
-            plugin.discardInactiveRaceSession(current);
         }
+        if (!trackConfig.saveTo(f)) return false;
+        if (current != null) plugin.discardInactiveRaceSession(current);
         plugin.discardInactiveRaceSession(clean);
-        trackConfig.saveTo(f);
         current = clean;
         return true;
     }

@@ -443,9 +443,13 @@ public class CosmeticsGUI implements Listener {
             player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
             return;
         }
+        boolean granted;
         try {
-            plugin.getPurchaseManager().grant(player.getUniqueId(), category, id, 0L);
+            granted = plugin.getPurchaseManager().grant(player.getUniqueId(), category, id, 0L);
         } catch (Throwable throwable) {
+            granted = false;
+        }
+        if (!granted) {
             vault.deposit(player, price);
             player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("cosmetics.buy-no-sale")));
             return;

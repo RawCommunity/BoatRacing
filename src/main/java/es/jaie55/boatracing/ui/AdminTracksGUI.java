@@ -109,6 +109,11 @@ public class AdminTracksGUI implements Listener {
     if (slot == base) { plugin.getAdminGUI().openMain(p); return; }
     if (slot == base + 4) { openAnvilCreate(p); return; }
         if (slot == base + 8) { // reapply selected
+            if (plugin.isSharedTrackConfigBusy()) {
+                p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.already-running")));
+                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                return;
+            }
             plugin.getTrackConfig().load();
             p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("admin.track.reapplied")));
             p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);

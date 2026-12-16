@@ -25,7 +25,7 @@ final class YamlFileDocumentStore implements DocumentStore {
         Path file = dataFolder.resolve(documentName);
         Path parent = file.getParent();
         if (parent != null) Files.createDirectories(parent);
-        Path temp = Files.createTempFile(parent != null ? parent : dataFolder, file.getFileName().toString(), ".tmp");
+        Path temp = Files.createTempFile(parent != null ? parent : dataFolder, "boatracing-", ".tmp");
         try {
             Files.writeString(temp, content == null ? "" : content, StandardCharsets.UTF_8);
             try {

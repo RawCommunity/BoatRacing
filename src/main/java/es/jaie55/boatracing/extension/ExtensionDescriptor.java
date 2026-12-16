@@ -52,7 +52,28 @@ public record ExtensionDescriptor(String name, String version, String main, int 
      */
     private static void collectPermissions(ConfigurationSection section, String prefix,
                                            List<PermissionEntry> out) {
+        if (!prefix.isEmpty()) {
+            boolean declaresPermission = section.contains("description") || section.contains("default")
+                    || section.contains("name") || section.contains("children");
+            if (declaresPermission) {
+                String permissionName = section.getString("name", prefix);
+                if (permissionName != null && !permissionName.isBlank()) {
+                    String permissionDescription = section.getString("description", "");
+                    PermissionDefault defaultLevel = PermissionDefault.OP;
+                    String raw = section.getString("default", "op");
+                    try {
+                        PermissionDefault parsed = PermissionDefault.getByName(raw);
+                        if (parsed != null) defaultLevel = parsed;
+                    } catch (Throwable ignored) {
+                        defaultLevel = PermissionDefault.OP;
+                    }
+                    out.add(new PermissionEntry(permissionName, permissionDescription, defaultLevel));
+                }
+            }
+        }
         for (String key : section.getKeys(false)) {
+            if ("description".equals(key) || "default".equals(key)
+                    || "name".equals(key) || "children".equals(key)) continue;
             String path = prefix.isEmpty() ? key : prefix + "." + key;
             ConfigurationSection node = section.getConfigurationSection(key);
             if (node == null) {
@@ -62,24 +83,7 @@ public record ExtensionDescriptor(String name, String version, String main, int 
                 }
                 continue;
             }
-            boolean declaresPermission = node.contains("description") || node.contains("default")
-                    || node.contains("name") || node.contains("children");
-            if (!declaresPermission) {
-                collectPermissions(node, path, out);
-                continue;
-            }
-            String permissionName = node.getString("name", path);
-            if (permissionName == null || permissionName.isBlank()) continue;
-            String permissionDescription = node.getString("description", "");
-            PermissionDefault defaultLevel = PermissionDefault.OP;
-            String raw = node.getString("default", "op");
-            try {
-                PermissionDefault parsed = PermissionDefault.getByName(raw);
-                if (parsed != null) defaultLevel = parsed;
-            } catch (Throwable ignored) {
-                defaultLevel = PermissionDefault.OP;
-            }
-            out.add(new PermissionEntry(permissionName, permissionDescription, defaultLevel));
+            collectPermissions(node, path, out);
         }
     }
 }

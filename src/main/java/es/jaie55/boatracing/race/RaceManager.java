@@ -63,6 +63,8 @@ public class RaceManager {
     private final String trackName;
     private String broadcastMode;
     private boolean running = false;
+    /** Keeps crash-recovery entries while the plugin is being disabled/restarted. */
+    private boolean preserveRecoveryOnShutdown;
     private boolean registering = false;
     private boolean practiceMode = false;
     private boolean partyMode = false;
@@ -258,6 +260,9 @@ public class RaceManager {
     public boolean isCountdownLocked(UUID playerId) {
         return playerId != null && countdownLockedParticipants.contains(playerId);
     }
+    public java.util.Set<UUID> getCountdownLockedParticipants() {
+        return new java.util.HashSet<>(countdownLockedParticipants);
+    }
     public boolean isPracticeMode() { return practiceMode; }
     public boolean isPracticeActive() { return practiceMode && (running || isCountdownActive()); }
 
@@ -383,18 +388,17 @@ public class RaceManager {
         closeRegistrationWindow();
         clearCountdownLock();
         List<Player> online = new ArrayList<>();
-        List<Player> offline = new ArrayList<>();
         for (Player participant : participants) {
             if (participant == null) continue;
             if (participant.isOnline()) online.add(participant);
             else {
-                offline.add(participant);
+                preStartPenalties.remove(participant.getUniqueId());
                 refundEntryFee(participant.getUniqueId());
             }
         }
-        clearRecovery(offline);
         participants = online;
         if (participants.isEmpty()) {
+            partyMode = false;
             cleanupRaceVehicles();
             clearPracticeSessionState();
             return;
@@ -405,10 +409,11 @@ public class RaceManager {
             for (Player participant : participants) {
                 if (participant != null && !denied.contains(participant)) allowed.add(participant);
             }
-            for (Player participant : denied) sendParticipantBackAfterRace(participant.getUniqueId(), participant);
+            for (Player participant : denied) sendRejectedParticipantBack(participant);
             participants = allowed;
         }
         if (participants.isEmpty()) {
+            partyMode = false;
             cleanupRaceVehicles();
             clearPracticeSessionState();
             return;
@@ -470,6 +475,7 @@ public class RaceManager {
         if (!running) return;
         running = false;
         voidRescueCooldowns.clear();
+        preStartPenalties.clear();
         clearCountdownLock();
         if (announce) {
             announceResults();
@@ -479,13 +485,20 @@ public class RaceManager {
         } else {
             raceEntryPaid.clear();
         }
-        if (plugin.getCrashRecoveryStore() != null) plugin.getCrashRecoveryStore().clear(new java.util.HashSet<>(states.keySet()));
         fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), announce));
         partyMode = false;
         stopRaceReplayCapture(true);
         cleanupRaceVehicles();
         clearSpectators(true);
         sendParticipantsBackAfterRace();
+        if (!preserveRecoveryOnShutdown && plugin.getCrashRecoveryStore() != null) {
+            java.util.Set<UUID> onlineIds = new java.util.HashSet<>();
+            for (UUID id : states.keySet()) {
+                Player online = Bukkit.getPlayer(id);
+                if (online != null && online.isOnline()) onlineIds.add(id);
+            }
+            if (!onlineIds.isEmpty()) plugin.getCrashRecoveryStore().clear(onlineIds);
+        }
         stopScoreboard();
         clearPracticeSessionState();
         states.clear();
@@ -513,15 +526,23 @@ public class RaceManager {
 
     /** Graceful teardown used when the plugin is disabled. */
     public void shutdown() {
-        if (isRegistering()) cancelRegistration(false);
-        if (running) {
-            stopRace(false);
-        } else if (isCountdownActive()) {
-            cancelRace();
+        preserveRecoveryOnShutdown = true;
+        try {
+            if (isRegistering()) cancelRegistration(false);
+            if (running) {
+                stopRace(false);
+            } else if (isCountdownActive()) {
+                cancelRace();
+            }
+        } finally {
+            preserveRecoveryOnShutdown = false;
         }
         clearSpectators(true);
         stopScoreboard();
+        partyMode = false;
         states.clear();
+        registered.clear();
+        clearPracticeSessionState();
     }
 
     // Called on player movement to update crossing events
@@ -530,10 +551,16 @@ public class RaceManager {
         RaceState st = states.get(p.getUniqueId());
         if (st == null || st.finished) return;
         if (checkVoidRescue(p, st)) return;
+        // Ignore the first movement event(s) while the racer/boat settles after the start placement.
+        if (System.currentTimeMillis() - startTime < 250L) return;
 
         // Only process in the same world as track
         Region finish = track.getFinish();
         if (finish == null || finish.world() == null) return;
+        if (from != null && (from.getWorld() == null || !from.getWorld().equals(to.getWorld()))) {
+            from = to;
+        }
+        if (from != null && from.distanceSquared(to) > 64.0) return;
         if (!to.getWorld().getName().equals(finish.getWorldName())) return;
 
         // Broad phase: skip all crossing math when the racer is far away from the track bounds.
@@ -717,6 +744,8 @@ public class RaceManager {
                     if (!practiceMode && shouldSpectateOnFinish()) {
                         startSpectatingAfterFinish(p);
                     } else {
+                        simpleScoreHiddenByBoatRacing.remove(p.getUniqueId());
+                        trySimpleScoreShow(p);
                         sendParticipantBackAfterRace(p.getUniqueId(), p);
                     }
 
@@ -785,17 +814,19 @@ public class RaceManager {
         if (movementBounds != null && signature == movementBoundsSignature) return;
         movementBoundsSignature = signature;
 
+        // BoundingBox#union mutates the receiver: always work on clones so neither the finish
+        // region nor a checkpoint/region box is ever expanded in memory.
         BoundingBox union = null;
-        if (finish != null) union = finish.getBox();
-        if (pitlane != null) union = union == null ? pitlane.getBox() : union.union(pitlane.getBox());
+        if (finish != null) union = finish.getBox().clone();
+        if (pitlane != null) union = union == null ? pitlane.getBox().clone() : union.union(pitlane.getBox());
         for (Region teamPit : teamPits.values()) {
             if (teamPit == null) continue;
-            union = union == null ? teamPit.getBox() : union.union(teamPit.getBox());
+            union = union == null ? teamPit.getBox().clone() : union.union(teamPit.getBox());
         }
         for (CheckpointShape shape : checkpoints) {
             BoundingBox box = shapeBounds(shape);
             if (box == null) continue;
-            union = union == null ? box : union.union(box);
+            union = union == null ? box.clone() : union.union(box);
         }
         movementBounds = union == null ? null : new BoundingBox(
                 union.getMinX() - MOVEMENT_BOUNDS_MARGIN,
@@ -815,10 +846,12 @@ public class RaceManager {
             return BoundingBox.of(center, radius, radius, radius);
         }
         if (shape instanceof CheckpointGroup group) {
-            BoundingBox union = shapeBounds(group.getPrimary());
+            BoundingBox primary = shapeBounds(group.getPrimary());
+            BoundingBox union = primary == null ? null : primary.clone();
             for (CheckpointShape alternate : group.getAlternates()) {
                 BoundingBox box = shapeBounds(alternate);
-                if (box != null) union = union == null ? box : union.union(box);
+                if (box == null) continue;
+                union = union == null ? box.clone() : union.union(box);
             }
             return union;
         }
@@ -941,6 +974,8 @@ public class RaceManager {
     public boolean spectate(Player player) {
         if (player == null || !running) return false;
         if (isSpectating(player)) return false;
+        if (isCountdownLocked(player.getUniqueId())) return false;
+        if (isRegistering() && registered.contains(player.getUniqueId())) return false;
         if (isParticipant(player.getUniqueId()) && !isLiveFinished(player.getUniqueId())) return false;
 
         SpectatorState s = new SpectatorState();
@@ -984,6 +1019,13 @@ public class RaceManager {
             Player quitting = Bukkit.getPlayer(playerId);
             if (quitting != null && s.previousMode != null && quitting.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
                 quitting.setGameMode(s.previousMode);
+            }
+            if (s.previousLocation != null && s.previousLocation.getWorld() != null
+                    && plugin.getCrashRecoveryStore() != null
+                    && !plugin.getCrashRecoveryStore().hasPending(playerId)) {
+                java.util.Map<UUID, Location> homes = new java.util.HashMap<>();
+                homes.put(playerId, s.previousLocation);
+                plugin.getCrashRecoveryStore().persist(homes, getTrackName());
             }
         }
         // Disconnecting racers count as DNF so the race can keep going and results stay accurate.
@@ -1073,15 +1115,6 @@ public class RaceManager {
     }
 
     /** Stores pre-race locations so a crash mid-race can return players on their next join. */
-    private void clearRecovery(Collection<Player> players) {
-        if (plugin.getCrashRecoveryStore() == null || players == null) return;
-        java.util.Set<UUID> ids = new java.util.HashSet<>();
-        for (Player player : players) {
-            if (player != null) ids.add(player.getUniqueId());
-        }
-        plugin.getCrashRecoveryStore().clear(ids);
-    }
-
     private void persistRecoveryLocations(Collection<Player> participants) {
         if (plugin.getCrashRecoveryStore() == null) return;
         Map<UUID, Location> homes = new HashMap<>();
@@ -1145,11 +1178,16 @@ public class RaceManager {
     /** Refunds and forgets the entry fee for one player, if any. */
     private void refundEntryFee(UUID playerId) {
         if (playerId == null) return;
-        Double amount = raceEntryPaid.remove(playerId);
-        if (amount == null || amount <= 0) return;
+        Double amount = raceEntryPaid.get(playerId);
+        if (amount == null) return;
+        if (amount <= 0) {
+            raceEntryPaid.remove(playerId);
+            return;
+        }
         es.jaie55.boatracing.integrations.VaultEconomy economy = plugin.getVaultEconomy();
         if (economy == null || !economy.isEnabled()) return;
         if (!economy.deposit(Bukkit.getOfflinePlayer(playerId), amount)) return;
+        raceEntryPaid.remove(playerId);
         Player online = Bukkit.getPlayer(playerId);
         if (online != null) {
             online.sendMessage(color(plugin.msg().get("race.economy.refund", "amount", economy.format(amount))));
@@ -1160,7 +1198,6 @@ public class RaceManager {
     private void refundEntryFees() {
         if (raceEntryPaid.isEmpty()) return;
         for (UUID id : new ArrayList<>(raceEntryPaid.keySet())) refundEntryFee(id);
-        raceEntryPaid.clear();
     }
 
     private boolean startRaceSafely(List<Player> participants, boolean practice) {
@@ -1170,12 +1207,19 @@ public class RaceManager {
         } catch (Throwable throwable) {
             plugin.getLogger().warning("Failed to start race on " + getTrackName() + ": " + throwable.getMessage());
             running = false;
+            partyMode = false;
+            preStartPenalties.clear();
             refundEntryFees();
+            stopRaceReplayCapture(true);
             cleanupRaceVehicles();
-            clearRecovery(participants);
             clearSpectators(true);
+            for (Player participant : participants) {
+                if (participant != null) sendRejectedParticipantBack(participant);
+            }
+            stopScoreboard();
             clearPracticeSessionState();
             states.clear();
+            registered.clear();
             return false;
         }
     }
@@ -2138,8 +2182,11 @@ public class RaceManager {
         if (st == null) return;
         if (st.finished) {
             // A finished racer can still be auto-spectating while others race. Never rewrite a
-            // completed result to DNF; only let them leave spectator mode.
+            // completed result to DNF; only let them leave spectator mode and go back.
             if (isSpectating(p)) stopSpectating(p, true);
+            simpleScoreHiddenByBoatRacing.remove(id);
+            trySimpleScoreShow(p);
+            sendParticipantBackAfterRace(id, p);
             return;
         }
         st.forfeited = true;
@@ -2168,6 +2215,7 @@ public class RaceManager {
         sidebarDisabledPlayers.remove(id);
         overlayPlayers.remove(id);
         previousSidebarObjectives.remove(id);
+        simpleScoreHiddenByBoatRacing.remove(id);
         trySimpleScoreShow(p);
 
         if (practiceMode) {
@@ -2196,19 +2244,42 @@ public class RaceManager {
 
     public boolean leavePractice(Player player, boolean returnToLobby, boolean sendMessage) {
         if (player == null) return false;
-        if (!practiceMode || !isParticipant(player.getUniqueId())) return false;
-
         UUID playerId = player.getUniqueId();
+        boolean participant = isParticipant(playerId);
+        boolean countdownOnly = !participant && practiceMode && isCountdownLocked(playerId);
+        if (!practiceMode || (!participant && !countdownOnly)) return false;
+
+        if (countdownOnly) {
+            fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), false));
+            running = false;
+            closeRegistrationWindow();
+            clearCountdownLock();
+            cleanupRaceVehicles();
+            preStartPenalties.clear();
+            partyMode = false;
+            if (returnToLobby && player.isOnline()) {
+                sendRejectedParticipantBack(player);
+            }
+            clearSpectators(true);
+            stopScoreboard();
+            clearPracticeSessionState();
+            registered.clear();
+            if (sendMessage && player.isOnline()) {
+                player.sendMessage(color(plugin.pref() + plugin.msg().get("race.practice.left")));
+            }
+            return true;
+        }
+
+        fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), false));
         running = false;
         closeRegistrationWindow();
         clearCountdownLock();
         cleanupRaceVehicles();
         states.remove(playerId);
         partyMode = false;
-        if (plugin.getCrashRecoveryStore() != null) plugin.getCrashRecoveryStore().clear(java.util.Set.of(playerId));
 
         if (returnToLobby && player.isOnline()) {
-            sendParticipantBackAfterRace(playerId, player);
+            sendRejectedParticipantBack(player);
         }
 
         clearSpectators(true);
@@ -2269,6 +2340,7 @@ public class RaceManager {
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
             registered.clear();
+            partyMode = false;
             broadcast(color(plugin.msg().get("race.cancelled-no-participants")));
             return false;
         }
@@ -2279,6 +2351,7 @@ public class RaceManager {
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
             registered.clear();
+            partyMode = false;
             broadcast(color(plugin.msg().get(
                     "race.not-enough-players",
                     "min", String.valueOf(required),
@@ -2293,6 +2366,7 @@ public class RaceManager {
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
             registered.clear();
+            partyMode = false;
             broadcast(color(plugin.msg().get("race.cancelled-no-slots")));
             return false;
         }
@@ -2304,6 +2378,7 @@ public class RaceManager {
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
             registered.clear();
+            partyMode = false;
             broadcast(color(plugin.msg().get(
                     "race.not-enough-players",
                     "min", String.valueOf(required),
@@ -2344,11 +2419,13 @@ public class RaceManager {
             } else {
                 raceEntryPaid.clear();
             }
-            if (plugin.getCrashRecoveryStore() != null) plugin.getCrashRecoveryStore().clear(lockedIds);
+            preStartPenalties.clear();
+            practiceMode = false;
             for (Player p : recips) {
-                sendParticipantBackAfterRace(p.getUniqueId(), p);
+                sendRejectedParticipantBack(p);
                 p.sendMessage(color(plugin.msg().get("race.cancelled-general")));
             }
+            fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), false));
             partyMode = false;
             stopRaceReplayCapture(true);
             clearSpectators(true);
@@ -2381,7 +2458,11 @@ public class RaceManager {
         preLobbyBackExpiresAt.remove(playerId);
         cancelBackExpiryTask(playerId);
         dismountVehicle(p, true);
-        p.teleport(prev);
+        if (!p.teleport(prev)) {
+            preLobbyLocations.putIfAbsent(playerId, prev);
+            return BackResult.NO_LOCATION;
+        }
+        clearRecoveryFor(playerId);
         p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.lobby-returned")));
         return BackResult.SUCCESS;
     }
@@ -2477,11 +2558,13 @@ public class RaceManager {
 
         Long existingExpiresAt = preLobbyBackExpiresAt.get(playerId);
         if (existingExpiresAt != null && existingExpiresAt > System.currentTimeMillis()) {
+            clearRecoveryFor(playerId);
             return;
         }
 
         cleanupRaceVehicleForPlayer(playerId);
         teleportToLobbyIfEnabled(p);
+        clearRecoveryFor(playerId);
 
         Location saved = preLobbyLocations.get(playerId);
         if (saved == null || saved.getWorld() == null) return;
@@ -2499,6 +2582,23 @@ public class RaceManager {
                 "minutes", String.valueOf(backWindowMinutes),
                 "seconds", String.valueOf(backWindowSeconds))));
         p.sendMessage(Text.cmd(plugin.msg().get("race.registration.lobby-back-click"), backCommand));
+    }
+
+    /** Clears one player's crash-recovery entry after a confirmed return, unless shutting down. */
+    private void clearRecoveryFor(UUID playerId) {
+        if (preserveRecoveryOnShutdown || playerId == null || plugin.getCrashRecoveryStore() == null) return;
+        plugin.getCrashRecoveryStore().clear(java.util.Set.of(playerId));
+    }
+
+    /** Returns a rejected participant (fee denied / lights missing) to their saved location. */
+    private void sendRejectedParticipantBack(Player p) {
+        if (p == null || !p.isOnline()) return;
+        if (lobbyReturnAfterEnd || getLobbyLocation() == null) {
+            cleanupRaceVehicleForPlayer(p.getUniqueId());
+            returnToSavedLocation(p);
+            return;
+        }
+        sendParticipantBackAfterRace(p.getUniqueId(), p);
     }
 
     private void scheduleBackExpiryNotice(UUID playerId, long expiresAt) {
@@ -2823,6 +2923,7 @@ public class RaceManager {
 
     public boolean startRaceWithCountdown(List<Player> participants, boolean practice) {
         clearCountdownLock();
+        preStartPenalties.clear();
         practiceMode = practice;
         List<Player> roster = participants == null ? new ArrayList<>() : new ArrayList<>(participants);
         practicePlayerId = (practice && !roster.isEmpty()) ? roster.get(0).getUniqueId() : null;
@@ -2832,10 +2933,10 @@ public class RaceManager {
             clearCountdownLock();
             for (Player participant : roster) {
                 participant.sendMessage(color(plugin.pref() + plugin.msg().get("race.lights-required")));
-                sendParticipantBackAfterRace(participant.getUniqueId(), participant);
+                sendRejectedParticipantBack(participant);
             }
             cleanupRaceVehicles();
-            clearRecovery(roster);
+            partyMode = false;
             clearPracticeSessionState();
             plugin.getLogger().warning("Race on " + getTrackName()
                     + " was not started: racing.require-lights is true and the track has "
@@ -2845,15 +2946,14 @@ public class RaceManager {
         if (!practice && !roster.isEmpty()) {
             List<Player> denied = chargeEntryFees(roster, false);
             if (!denied.isEmpty()) {
-                for (Player participant : denied) sendParticipantBackAfterRace(participant.getUniqueId(), participant);
-                clearRecovery(denied);
+                for (Player participant : denied) sendRejectedParticipantBack(participant);
                 roster.removeAll(denied);
             }
         }
         if (roster.isEmpty()) {
             clearCountdownLock();
             cleanupRaceVehicles();
-            clearRecovery(roster);
+            partyMode = false;
             clearPracticeSessionState();
             return false;
         }
@@ -2890,12 +2990,14 @@ public class RaceManager {
 
         final int[] idx = {0};
         final boolean[] goScheduled = {false};
+        final boolean[] goDone = {false};
         final SchedulerCompat.TaskHandle[] taskRef = new SchedulerCompat.TaskHandle[1];
     final SchedulerCompat.TaskHandle[] checkTaskRef = new SchedulerCompat.TaskHandle[1];
 
         // False start checker (every 2 ticks) until GO
      if (enableFalseStartPenalty) {
             this.countdownCheckTask = checkTaskRef[0] = SchedulerCompat.runTimer(plugin, () -> {
+                if (goDone[0] || generation != countdownGeneration || running) return;
                 for (Player p : roster) {
                     if (penalized.contains(p.getUniqueId()) || !p.isOnline()) continue;
                     Location origin = origins.get(p.getUniqueId());
@@ -2932,6 +3034,7 @@ public class RaceManager {
                 countdownGoTask = SchedulerCompat.runLater(plugin, () -> {
                     if (generation != countdownGeneration) return;
                     countdownGoTask = null;
+                    goDone[0] = true;
                     // Now turn all lights off and GO
                     for (var lp2 : ls) {
                         org.bukkit.block.Block b2 = lp2.getBlock();
@@ -2943,20 +3046,19 @@ public class RaceManager {
                         }
                     }
                     if (checkTaskRef[0] != null) checkTaskRef[0].cancel();
+                    clearCountdownLock();
                     List<Player> active = new ArrayList<>();
-                    List<Player> offline = new ArrayList<>();
                     for (Player p : roster) {
                         if (p != null && p.isOnline()) active.add(p);
                         else if (p != null) {
-                            offline.add(p);
+                            preStartPenalties.remove(p.getUniqueId());
                             refundEntryFee(p.getUniqueId());
                         }
                     }
-                    clearCountdownLock();
-                    if (!offline.isEmpty()) clearRecovery(offline);
                     if (active.isEmpty()) {
                         cleanupRaceVehicles();
-                        clearRecovery(roster);
+                        preStartPenalties.clear();
+                        partyMode = false;
                         clearPracticeSessionState();
                         return;
                     }

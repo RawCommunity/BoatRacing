@@ -148,6 +148,11 @@ public final class GateToolManager implements Listener {
         Action action = event.getAction();
         if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
         event.setCancelled(true);
+        if (plugin.isSharedTrackConfigBusy()) {
+            player.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.already-running")));
+            player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+            return;
+        }
         Location anchor = event.getClickedBlock() != null
                 ? event.getClickedBlock().getLocation() : player.getLocation();
         if (TYPE_CHECKPOINT.equals(type)) {

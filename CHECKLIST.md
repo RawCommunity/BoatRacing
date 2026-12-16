@@ -1,5 +1,63 @@
 README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 
+## What to verify for 26.4
+- Build, deploy and docs:
+	- `.\mvnw.cmd clean install` succeeds with all 13 unit tests passing and produces `target\BoatRacing-26.4.jar`.
+	- `.\mvnw.cmd -q -f party\pom.xml clean package` succeeds and produces `party\target\BoatRacing-PartyExtension-26.4.jar`; `party/` stays untracked in git.
+	- Server boots with both 26.4 jars with no errors/exceptions; log shows `BoatRacing 26.4 enabled` and `Party mode ready: 12 abilities`; SHA-256 of deployed jars matches built jars.
+	- Locale checks report 0 errors across all 27 base bundles; party bundles have 0 missing/extra keys versus `messages_en.yml` (including the 3 newly added keys in all 27 languages).
+	- README, CHANGELOG and CHECKLIST list every 26.4 audit fix; local `party/README.md`, `party/CHANGELOG.md` and `party/CHECKLIST.md` match version 26.4.
+- Shared TrackConfig and track safety:
+	- While another player/session uses the selected track config, verify setup commands/subcommands, gate tools, wand, AdminTracksGUI reapply and TrackLibrary select/saveAs/delete/rename all refuse with the busy message and do not corrupt the shared config.
+	- Force a track write failure: verify `TrackConfig.save()`/`saveTo()` return false, `saveas` does not announce success, and the error is logged.
+	- Edit best times/setup in both directions and verify `saveBestTimes()` merges with disk and keeps setup edits.
+	- Run a race on a track with many checkpoints and verify `refreshMovementBounds()`/`shapeBounds()` do not mutate the track `BoundingBox` (no false `Faltantes: 907`).
+	- Rename a track with an inactive session and verify TrackLibrary discards it and checks busy state.
+	- Cross plane/thin checkpoints and finish regions with sub-block movement and verify no missing crossings.
+- Race lifecycle, restart, countdown and forfeit:
+	- Cancel the lights countdown and verify `RaceStopEvent` fires, fees are refunded/cleared, recovery/spectators cleaned, replay stopped, extension state cleaned, and no offline ghost remains.
+	- Quit during countdown and verify no ghost racer; delayed GO task does not fire later.
+	- Run `/boatracing race restart` on a party race / during countdown and verify party mode and countdown-locked participants are preserved; reset `partyMode`/preStartPenalties on start/stop/cancel.
+	- Make `startRaceSafely` fail and verify the full teardown runs and players are not left in race state.
+	- During countdown verify `/boatracing race back` and `race spectate` are rejected.
+	- Forfeit after finishing and verify the racer stays finished, returns to finish, then lobby/return-after-end applies; SimpleScore restored and not re-hidden.
+	- Leave practice during countdown and disconnect in practice/countdown: verify `RaceStopEvent`/state cleanup and no stuck recovery; practice never writes competitive records.
+- Crash recovery and returns:
+	- Stop the server mid-race and restart: verify recovery entries are preserved on shutdown (online players cleared, disconnected players still recover on next join).
+	- Verify `returnToSavedLocation` checks teleport success before clearing recovery; simulate a failed teleport and confirm the entry remains.
+	- Trigger rejection by insufficient balance and by missing required lights: verify the player is returned home cleanly.
+	- Disconnect as a spectator and reconnect: verify pre-spectate location is restored.
+- Economy, HUD and placeholders:
+	- With Vault refund failing, cancel a race and verify the refund record is kept for retry (not lost); on success record is removed and money refunded once.
+	- Finish/forfeit and verify SimpleScore sidebar is restored and `simpleScoreHiddenByBoatRacing` entry removed.
+	- Resolve `%boatracing_party_top1_name%`/`_points%` with no player and verify non-empty/values; player-scoped placeholders still work with a player.
+- Cosmetics:
+	- Force a purchase persistence failure (read-only/corrupt storage) and verify `CosmeticsGUI` rolls back and refunds the buyer; on success save/grant return true.
+- Extensions, scheduler and storage:
+	- Declare nested dotted permissions in a test `extension.yml` and verify children keep defaults and register correctly.
+	- Cancel one-shot and periodic scheduler handles and verify they are removed (no leaks/lingering tasks).
+	- Force `AsyncDocumentSaver.close()` with a held write lock and verify it returns at deadline; simulate failed sync save and verify document is not marked written.
+	- Verify extension placeholders resolve before null-player guard (playerless extension placeholder works).
+	- Verify `YamlFileDocumentStore` temp files use collision-safe prefix; track save failures are logged.
+- Party abilities, potions and fields:
+	- Boo steals only one item unit and does nothing to a Starred rival; verify messages.
+	- Make item `use()` fail and verify dropping the item still performs a normal drop; offhand use (right-click/entity click) works and can never place an item as a block.
+	- Spin-out: verify boat yaw restored, `occupiedDeceleration` not forced to 0, unrelated Slowness potion is not removed; apply Slowness/Speed/Blindness from abilities, then cleanup/forget/race cleanup and verify previous potion state restored (no leaked effects).
+	- Trap trigger, fake-box trigger and bomb blast use horizontal distance with ±2.5 vertical tolerance; tune `trap-slow-seconds` and verify applied; traps/fake boxes/bombs ignore owner and other tracks/sessions; fake boxes respect facing/height.
+	- Battle elimination deferred; balloon respawn only after token/session still valid; overlapping effects extend correctly; shells only hit live racers; boat speed restoration survives boat switches.
+- Party boxes, HUD, points and i18n:
+	- Reload/stop `ItemBoxManager`: visuals and cooldowns cleared; `boxes.display.enabled: false` removes existing visuals; cooldowns reset per race; box grants validate world and visuals; concurrent map in use.
+	- Collect boxes during party race only; preview works in setup; normal races/practice show nothing.
+	- Actionbar includes per-ability cooldown; roulette/deferred spawn tokens invalidated after finish/stop; `cleanup()` invalidates pending action tokens.
+	- Delete `players` section from party points document and run `/boatracing party reload`: existing points are not wiped.
+	- Force an exception during extension disable: `PartyExtension.onDisable` still completes.
+	- Check every party message key in all 27 language bundles (0 missing/extra), and verify `/boatracing party reload`/`/boatracing reload` and language switching.
+- Still manual/known risk checks (not certified by build/tests):
+	- Run full in-game races with 2+ players covering all abilities, battle mode, boxes, forfeits, restart, recovery and party mode.
+	- Folia: verify scheduler/global tick thread safety of party structures (known residual risk; current deployed server is Paper).
+	- Hot reload of the party extension during an active race still resets extension state (known behavior, not changed).
+	- Corrupt `TeamManager` documents remain destructively handled as prior behavior (known risk, not changed).
+
 ## What to verify for 26.3-SNAPSHOT
 - Backward compatibility (critical):
 	- Load an existing track whose `checkpoints:` entries have no `type` field and verify it loads unchanged, `/boatracing setup show` shows the same checkpoint count, and a race on it behaves exactly as before.

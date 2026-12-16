@@ -181,6 +181,20 @@ public class BoatRacingPlugin extends JavaPlugin {
         return rm != null && (rm.isRunning() || rm.isRegistering() || rm.isCountdownActive());
     }
 
+    /** Whether the shared selected/unsaved TrackConfig is currently owned by an active session. */
+    public boolean isSharedTrackConfigBusy() {
+        if (trackConfig == null) return false;
+        if (raceManager != null && raceManager.getTrack() == trackConfig
+                && (raceManager.isRunning() || raceManager.isRegistering() || raceManager.isCountdownActive())) {
+            return true;
+        }
+        for (RaceManager rm : getAllRaceManagers()) {
+            if (rm == null || rm.getTrack() != trackConfig) continue;
+            if (rm.isRunning() || rm.isRegistering() || rm.isCountdownActive()) return true;
+        }
+        return false;
+    }
+
     public void discardInactiveRaceSession(String trackName) {
         if (trackName == null || trackName.isBlank()) return;
         String key = normalizeTrackKey(trackName);
@@ -786,7 +800,9 @@ public class BoatRacingPlugin extends JavaPlugin {
     private void handlePracticeExitOnDisconnect(Player player) {
         if (player == null) return;
         RaceManager rm = getRaceManagerForPlayer(player.getUniqueId());
-        if (rm == null || !rm.isPracticeMode() || !rm.isParticipant(player.getUniqueId())) return;
+        if (rm == null || !rm.isPracticeMode()) return;
+        java.util.UUID playerId = player.getUniqueId();
+        if (!rm.isParticipant(playerId) && !rm.isCountdownLocked(playerId)) return;
         rm.leavePractice(player, false, false);
     }
 
@@ -2105,8 +2121,10 @@ public class BoatRacingPlugin extends JavaPlugin {
                             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        if (!rm.join(p)) {
+                        if (!rm.isRegistering() || rm.isRunning()) {
                             p.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-open")));
+                        } else {
+                            rm.join(p);
                         }
                         return true;
                     }
@@ -2155,6 +2173,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 return true;
                             }
                             if (rm.isRunning() && rm.getParticipants().contains(p.getUniqueId())) {
+                                p.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-racing")));
+                                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                                return true;
+                            }
+                            if (rm.isCountdownActive() && rm.isCountdownLocked(p.getUniqueId())) {
                                 p.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-racing")));
                                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                                 return true;
@@ -2234,7 +2257,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        if (rm.isRunning() || rm.isRegistering() || rm.isCountdownActive()) {
+                        if (rm.isRunning() || rm.isCountdownActive()) {
                             p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                             return true;
                         }
@@ -2392,7 +2415,8 @@ public class BoatRacingPlugin extends JavaPlugin {
                         String tname;
                         if (args.length < 3) {
                             RaceManager activeRm = getRaceManagerForPlayer(p.getUniqueId());
-                            if (activeRm != null && (activeRm.isRunning() || activeRm.isRegistering())) {
+                            if (activeRm != null && (activeRm.isRunning() || activeRm.isRegistering()
+                                    || activeRm.isCountdownActive())) {
                                 tname = activeRm.getTrackName();
                             } else {
                                 p.sendMessage(Text.colorize(prefix + msg().get("race.usage.restart", "label", label)));
@@ -2409,19 +2433,21 @@ public class BoatRacingPlugin extends JavaPlugin {
                             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        // Save current participants before stopping
+                        // Save current participants and mode before stopping
+                        boolean wasParty = rm.isPartyMode();
                         java.util.Set<java.util.UUID> previousRegs = new java.util.LinkedHashSet<>(rm.getRegistered());
                         java.util.Set<java.util.UUID> previousParts = new java.util.LinkedHashSet<>(rm.getParticipants());
                         java.util.Set<java.util.UUID> allPrevious = new java.util.LinkedHashSet<>();
                         allPrevious.addAll(previousRegs);
                         allPrevious.addAll(previousParts);
+                        allPrevious.addAll(rm.getCountdownLockedParticipants());
                         // Stop everything
                         if (rm.isRegistering()) rm.cancelRegistration(false);
                         if (rm.isRunning() || rm.isCountdownActive()) rm.cancelRace();
                         // Reload track config and re-open registration
                         rm.loadSettings();
                         int laps = rm.getTotalLaps();
-                        if (!rm.openRegistration(laps, null)) {
+                        if (!rm.openRegistration(laps, null, wasParty)) {
                             p.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
                             return true;
                         }
@@ -2612,8 +2638,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                 String sub = args[1].toLowerCase();
                 boolean readOnlySetup = sub.equals("show") || sub.equals("selinfo") || sub.equals("validate")
                         || sub.equals("copy") || sub.equals("select") || sub.equals("saveas");
-                if (!readOnlySetup && trackLibrary != null && trackLibrary.getCurrent() != null
-                        && isTrackSessionBusy(trackLibrary.getCurrent())) {
+                if (!readOnlySetup && isSharedTrackConfigBusy()) {
                     p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                     p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;

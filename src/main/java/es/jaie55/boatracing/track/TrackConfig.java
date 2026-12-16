@@ -65,12 +65,15 @@ public class TrackConfig {
     }
 
     /** Save the current snapshot into a new file without loading it (used by setup saveas). */
-    public void saveTo(File newFile) {
-        if (newFile == null) return;
+    public boolean saveTo(File newFile) {
+        if (newFile == null) return false;
         File parent = newFile.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
+        File previous = this.file;
         this.file = newFile;
-        save();
+        if (save()) return true;
+        this.file = previous;
+        return false;
     }
 
     public List<StartSlot> getStarts() { return Collections.unmodifiableList(starts); }
@@ -130,6 +133,7 @@ public class TrackConfig {
      */
     public void saveBestTimes() {
         if (file == null) return;
+        mergeBestTimesFromDisk();
         YamlConfiguration disk = file.exists() ? YamlConfiguration.loadConfiguration(file) : new YamlConfiguration();
         writeBestTimes(disk);
         try {
@@ -582,7 +586,7 @@ public class TrackConfig {
         cfg.set(path + ".maxX", b.getMaxX()); cfg.set(path + ".maxY", b.getMaxY()); cfg.set(path + ".maxZ", b.getMaxZ());
     }
 
-    public void save() {
+    public boolean save() {
         if (cfg == null) cfg = new YamlConfiguration();
         mergeBestTimesFromDisk();
         List<Map<String,Object>> list = new ArrayList<>();
@@ -675,9 +679,11 @@ public class TrackConfig {
             File parent = file == null ? null : file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             if (file != null) cfg.save(file);
+            return true;
         } catch (IOException exception) {
             Bukkit.getLogger().warning("[BoatRacing] Failed to save track file "
                     + (file == null ? "unknown" : file.getName()) + ": " + exception.getMessage());
+            return false;
         }
     }
 

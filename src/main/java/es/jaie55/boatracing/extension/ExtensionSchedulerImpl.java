@@ -30,7 +30,7 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
 
     @Override
     public TaskHandle runTimer(Runnable task, long delayTicks, long periodTicks) {
-        return track(wrap(SchedulerCompat.runTimer(plugin, task, delayTicks, periodTicks)));
+        return track(SchedulerCompat.runTimer(plugin, task, delayTicks, periodTicks));
     }
 
     @Override
@@ -40,7 +40,7 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
 
     @Override
     public TaskHandle runAsyncTimer(Runnable task, long delayTicks, long periodTicks) {
-        return track(wrap(SchedulerCompat.runAsyncTimer(plugin, task, delayTicks, periodTicks)));
+        return track(SchedulerCompat.runAsyncTimer(plugin, task, delayTicks, periodTicks));
     }
 
     @Override
@@ -59,7 +59,17 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
         handles.clear();
     }
 
-    private TaskHandle track(TaskHandle handle) {
+    private TaskHandle track(SchedulerCompat.TaskHandle raw) {
+        final TaskHandle[] holder = new TaskHandle[1];
+        TaskHandle handle = () -> {
+            try {
+                raw.cancel();
+            } catch (Throwable ignored) {
+            } finally {
+                handles.remove(holder[0]);
+            }
+        };
+        holder[0] = handle;
         handles.add(handle);
         return handle;
     }
@@ -68,8 +78,7 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
                                     Runnable task) {
         OneShot oneShot = new OneShot(task);
         SchedulerCompat.TaskHandle raw = scheduler.apply(oneShot);
-        TaskHandle handle = wrap(raw);
-        handles.add(handle);
+        TaskHandle handle = track(raw);
         oneShot.attach(handle);
         return handle;
     }
@@ -113,7 +122,4 @@ public final class ExtensionSchedulerImpl implements ExtensionScheduler {
         }
     }
 
-    private static TaskHandle wrap(SchedulerCompat.TaskHandle handle) {
-        return handle::cancel;
-    }
 }

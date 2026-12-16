@@ -453,6 +453,12 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
             return t == null ? "0" : String.valueOf(plugin.getStatsManager().getTeamWins(t.getId()));
         }
 
+        if (plugin.getExtensionManager() != null) {
+            Player online = player != null ? player.getPlayer() : null;
+            String extensionValue = plugin.getExtensionManager().resolvePlaceholder(online, key);
+            if (extensionValue != null) return extensionValue;
+        }
+
         if (player == null) return "";
         UUID pid = player.getUniqueId();
         Team team = plugin.getTeamManager().getTeamByMember(pid).orElse(null);
@@ -591,12 +597,6 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
         if (key.equals("player_current_position")) return String.valueOf(playerRace != null ? playerRace.getLivePosition(pid) : 0);
         if (key.equals("player_current_pitstops")) return String.valueOf(playerRace != null ? playerRace.getLivePitstops(pid) : 0);
         if (key.equals("player_finished")) return String.valueOf(playerRace != null && playerRace.isLiveFinished(pid));
-
-        if (plugin.getExtensionManager() != null) {
-            Player online = player != null ? player.getPlayer() : null;
-            String extensionValue = plugin.getExtensionManager().resolvePlaceholder(online, key);
-            if (extensionValue != null) return extensionValue;
-        }
         return null;
     }
 

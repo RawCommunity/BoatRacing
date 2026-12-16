@@ -26,6 +26,12 @@ public class WandListener implements Listener {
         if (e.getItem() == null) return;
         if (!SelectionManager.isWand(e.getItem())) return;
         if (!e.getPlayer().hasPermission("boatracing.setup")) return;
+        if (plugin.isSharedTrackConfigBusy()) {
+            e.getPlayer().sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.already-running")));
+            e.getPlayer().playSound(e.getPlayer().getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+            e.setCancelled(true);
+            return;
+        }
         // Shift+click on Redstone Lamp: add/remove start light
         if (e.getPlayer().isSneaking() && e.getClickedBlock() != null
                 && e.getClickedBlock().getType() == Material.REDSTONE_LAMP) {

@@ -94,7 +94,7 @@ public class CosmeticPurchaseManager {
         plugin.getLogger().fine("Loaded cosmetic unlocks for " + grants.size() + " player(s).");
     }
 
-    public synchronized void save() {
+    public synchronized boolean save() {
         if (cfg == null) cfg = new YamlConfiguration();
         cfg.set("grants", null);
         for (Map.Entry<UUID, Map<String, Long>> playerEntry : grants.entrySet()) {
@@ -105,10 +105,16 @@ public class CosmeticPurchaseManager {
                 cfg.set("grants." + playerEntry.getKey() + "." + parts[0] + "." + parts[1], grant.getValue());
             }
         }
+        if (store == null) {
+            plugin.getLogger().warning("Failed to save cosmetic unlocks (" + documentName + "): storage unavailable");
+            return false;
+        }
         try {
-            if (store != null) store.write(documentName, cfg.saveToString());
+            store.write(documentName, cfg.saveToString());
+            return true;
         } catch (Exception e) {
             plugin.getLogger().warning("Failed to save cosmetic unlocks (" + documentName + "): " + e.getMessage());
+            return false;
         }
     }
 
@@ -139,9 +145,9 @@ public class CosmeticPurchaseManager {
         return -1L;
     }
 
-    public synchronized void grant(UUID playerId, CosmeticCategory category, String cosmeticId, long expiresAt) {
-        if (playerId == null || category == null || cosmeticId == null || cosmeticId.isBlank()) return;
-        put(playerId, key(category.id(), cosmeticId), expiresAt);
+    public synchronized boolean grant(UUID playerId, CosmeticCategory category, String cosmeticId, long expiresAt) {
+        if (playerId == null || category == null || cosmeticId == null || cosmeticId.isBlank()) return false;
+        return put(playerId, key(category.id(), cosmeticId), expiresAt);
     }
 
     public synchronized void grantCategory(UUID playerId, CosmeticCategory category, long expiresAt) {
@@ -229,10 +235,18 @@ public class CosmeticPurchaseManager {
         return changed;
     }
 
-    private void put(UUID playerId, String grantKey, long expiresAt) {
-        grants.computeIfAbsent(playerId, ignored -> new LinkedHashMap<>())
-                .put(grantKey.toLowerCase(java.util.Locale.ROOT), Math.max(0L, expiresAt));
-        save();
+    private boolean put(UUID playerId, String grantKey, long expiresAt) {
+        Map<String, Long> playerGrants = grants.computeIfAbsent(playerId, ignored -> new LinkedHashMap<>());
+        String normalizedKey = grantKey.toLowerCase(java.util.Locale.ROOT);
+        Long previous = playerGrants.put(normalizedKey, Math.max(0L, expiresAt));
+        if (save()) return true;
+        if (previous == null) {
+            playerGrants.remove(normalizedKey);
+            cleanupIfEmpty(playerId, playerGrants);
+        } else {
+            playerGrants.put(normalizedKey, previous);
+        }
+        return false;
     }
 
     private static String key(String categoryId, String cosmeticId) {
