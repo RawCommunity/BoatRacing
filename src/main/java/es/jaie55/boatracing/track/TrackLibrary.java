@@ -76,6 +76,7 @@ public class TrackLibrary {
             // Do not leave the shared TrackConfig pointing at the deleted file or any later
             // setup action would silently recreate it.
             trackConfig.setBackingFile(new File(tracksDir, "unsaved.yml"));
+            plugin.clearSetupHistory();
         }
         return true;
     }
@@ -131,6 +132,7 @@ public class TrackLibrary {
         plugin.discardInactiveRaceSession(clean);
         trackConfig.setBackingFile(f);
         current = clean;
+        plugin.clearSetupHistory();
         return true;
     }
 
@@ -148,6 +150,7 @@ public class TrackLibrary {
         if (current != null) plugin.discardInactiveRaceSession(current);
         plugin.discardInactiveRaceSession(clean);
         current = clean;
+        plugin.clearSetupHistory();
         return true;
     }
 

@@ -205,19 +205,30 @@ public class AdminRaceGUI implements Listener {
         TrackConfig tc = rm.getTrack();
         switch (action) {
             case "open" -> {
+                if (rm.isRunning() || rm.isRegistering() || rm.isCountdownActive()) {
+                    p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.cannot-open-registration")));
+                    break;
+                }
+                rm.loadSettings();
+                tc = rm.getTrack();
                 if (!tc.isReady()) {
                     p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.track-not-ready", "requirements", plugin.formatTrackRequirements(tc.missingRequirements()))));
                     return;
                 }
-                rm.loadSettings();
                 int laps = rm.getTotalLaps();
                 boolean ok = rm.openRegistration(laps, null);
                 if (!ok) p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.cannot-open-registration")));
             }
             case "close" -> rm.cancelRegistration(true);
             case "start" -> {
-                if (rm.isRunning()) { p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.already-running"))); break; }
-                rm.loadSettings();
+                if (rm.isRunning() || rm.isCountdownActive()) { p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.already-running"))); break; }
+                boolean wasRegistering = rm.isRegistering();
+                if (!wasRegistering) rm.loadSettings();
+                tc = rm.getTrack();
+                if (!tc.isReady()) {
+                    p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("race.track-not-ready", "requirements", plugin.formatTrackRequirements(tc.missingRequirements()))));
+                    break;
+                }
                 java.util.Set<java.util.UUID> regs = new java.util.LinkedHashSet<>(rm.getRegistered());
                 java.util.List<Player> participants = new java.util.ArrayList<>();
                 for (java.util.UUID id : regs) { Player op = Bukkit.getPlayer(id); if (op != null) participants.add(op); }
@@ -233,7 +244,15 @@ public class AdminRaceGUI implements Listener {
                 }
                 rm.forceStart();
             }
-            case "force" -> rm.forceStart();
+            case "force" -> {
+                if (rm.isRunning() || rm.isCountdownActive() || !rm.getTrack().isReady()) {
+                    p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get(rm.isRunning() || rm.isCountdownActive()
+                            ? "race.already-running" : "race.track-not-ready",
+                            "requirements", plugin.formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                    break;
+                }
+                rm.forceStart();
+            }
             case "stop" -> {
                 boolean any = false;
                 if (rm.isRegistering()) any |= rm.cancelRegistration(true);

@@ -30,6 +30,7 @@ public class TeamManager {
     private final es.jaie55.boatracing.util.AsyncDocumentSaver racersSaver;
     private final Map<UUID, Team> teams = new LinkedHashMap<>();
     private int maxMembers;
+    private boolean loadFailed = false;
 
     public TeamManager(BoatRacingPlugin plugin) {
         this.plugin = plugin;
@@ -121,6 +122,10 @@ public class TeamManager {
             plugin.getLogger().warning("Document store not available; team data was not persisted.");
             return;
         }
+        if (loadFailed) {
+            plugin.getLogger().warning("Skipping team data save because the previous load failed; fix team storage and reload the plugin.");
+            return;
+        }
 
         YamlConfiguration teamsCfg = new YamlConfiguration();
         YamlConfiguration racersCfg = new YamlConfiguration();
@@ -160,11 +165,21 @@ public class TeamManager {
         racersSaver.close();
     }
 
-    public void load() {
-        teams.clear();
+    public boolean isLoadFailed() {
+        return loadFailed;
+    }
 
+    public void load() {
+        loadFailed = false;
         YamlConfiguration teamsCfg = loadDocument(TEAMS_DOCUMENT);
         YamlConfiguration racersCfg = loadDocument(RACERS_DOCUMENT);
+        if (teamsCfg == null || racersCfg == null) {
+            // Keep any existing in-memory data and block saves so a transient read failure
+            // cannot overwrite the stored teams with an empty document.
+            loadFailed = true;
+            return;
+        }
+        teams.clear();
 
         boolean loadedTeams = loadTeamsFromDocument(teamsCfg);
         boolean loadedRacers = loadRacersFromDocument(racersCfg);
@@ -200,6 +215,7 @@ public class TeamManager {
             }
         } catch (IOException | InvalidConfigurationException e) {
             plugin.getLogger().warning("Failed to load " + documentName + ": " + e.getMessage());
+            return null;
         }
         return configuration;
     }

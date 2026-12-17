@@ -75,11 +75,23 @@ README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 	- Delete `players` section from party points document and run `/boatracing party reload`: existing points are not wiped.
 	- Force an exception during extension disable: `PartyExtension.onDisable` still completes.
 	- Check every party message key in all 27 language bundles (0 missing/extra), and verify `/boatracing party reload`/`/boatracing reload` and language switching.
+- Deeper main-plugin review follow-up:
+	- Quit while riding a race boat mid-race, during lights countdown, in practice, in practice countdown and as the last active racer: verify DNF/cleanup, no ghost/stale countdown lock, deferred boat removal, crash recovery returns home, and logs contain no WorldGuard `PlayerTeleportEvent` NPE.
+	- Die during lights countdown (2 players): verify inventory kept, the dead racer is withdrawn, remaining race starts without them, fee refund and lamps reset; also cancel countdown while empty and verify lamps off/fees refunded/tasks stopped.
+	- Die mid-race and then stop/forfeit/cancel before clicking respawn: verify respawn goes to the exit/home/lobby target (not bed/world spawn); verify deep-track (`y=-60`) void rescue now actually triggers and returning from void/death bypasses the vehicle-exit lock.
+	- Drive fast over dense AutoTrace/plane checkpoints so two gates are crossed in one movement segment and verify both count; verify canceled movement events do not advance checkpoints/pits/finish; verify respawn event only handled once.
+	- Park unrelated player-owned boats near start slots, start a race/practice and verify only plugin-spawned/tagged boats are removed and teleport failures do not strand players; simulate spawn failure and verify fallback `OAK_BOAT`/`OAK_CHEST_BOAT` works.
+	- Register with lobby enabled, disconnect/rejoin, crash/restart server, cancel registration, and test `return-on-leave: false`: verify original locations recover and `/race back` works; spectator crash/restart and normal reconnect restores previous game mode and location; stopping spectating clears only what spectating persisted.
+	- With many racers finishing, verify `/race back` still works after selecting another track; verify setup undo/redo history does not leak across tracks; verify `unsaved` alias follows the selected named track and map vote does not duplicate it; test track names with spaces via extension trackData and vote UI.
+	- Run `/boatracing reload` and `/boatracing version` from console; force TeamManager/reload failure and verify old teams/manager remain usable and async saves still resume; enforce `boatracing.race.join/leave/status` negative permissions; test NaN/huge numeric inputs.
+	- Test cross-session conflicts: start countdown/registration on track A, try spectating running track B; as spectator try `/race join` or `/race practice` on another track; verify clean exit/rejection.
+	- Test spectator 2-player race with `/race spectate leave`, auto-spectate on finish and spectator disconnect/reconnect.
+	- Finish a race with cosmetics disabled and per-track `cosmetics-enabled: false`; verify no fireworks/sound (known follow-up not yet changed if still occurring).
 - Still manual/known risk checks (not certified by build/tests):
 	- Run full in-game races with 2+ players covering all abilities, battle mode, boxes, forfeits, restart, recovery and party mode.
 	- Folia: verify scheduler/global tick thread safety of party structures (known residual risk; current deployed server is Paper).
 	- Hot reload of the party extension during an active race still resets extension state (known behavior, not changed).
-	- Corrupt `TeamManager` documents remain destructively handled as prior behavior (known risk, not changed).
+	- Corrupt `TeamManager` documents now keep the previous manager/teams and block overwrites; verify recovery after repairing the document and running `/boatracing reload` (previously a known destructive risk).
 
 ## What to verify for 26.3-SNAPSHOT
 - Backward compatibility (critical):

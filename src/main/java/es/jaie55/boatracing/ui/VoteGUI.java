@@ -287,8 +287,16 @@ public class VoteGUI implements Listener {
 
     private List<String> listVoteTracks() {
         List<String> names = new ArrayList<>();
-        if (plugin.getTrackLibrary() != null) names.addAll(plugin.getTrackLibrary().list());
-        if (names.stream().noneMatch(n -> n.equalsIgnoreCase("unsaved"))) names.add("unsaved");
+        String current = null;
+        if (plugin.getTrackLibrary() != null) {
+            names.addAll(plugin.getTrackLibrary().list());
+            current = plugin.getTrackLibrary().getCurrent();
+        }
+        // "unsaved" is only a distinct option while no named track is selected; otherwise the
+        // shared TrackConfig is bound to the selected named track and would duplicate/alias it.
+        if (current == null && names.stream().noneMatch(n -> n.equalsIgnoreCase("unsaved"))) {
+            names.add("unsaved");
+        }
         return names;
     }
 

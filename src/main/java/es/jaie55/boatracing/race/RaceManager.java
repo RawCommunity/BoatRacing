@@ -49,7 +49,6 @@ public class RaceManager {
         public long lastCheckpointSplitMillis = 0L;
         public boolean wasInFinish = false;
         public boolean wasInPit = false;
-        public boolean wasInCheckpoint = false; // for current next checkpoint only
         public boolean forfeited = false;
     }
 
@@ -124,6 +123,10 @@ public class RaceManager {
     private final Map<UUID, Location> pendingDeathRespawns = new HashMap<>();
     // Participants locked in vehicle during pre-race lights countdown.
     private final Set<UUID> countdownLockedParticipants = new HashSet<>();
+    // Players who died during the countdown and must be excluded from the GO roster.
+    private final Set<UUID> countdownWithdrawnParticipants = new HashSet<>();
+    // Internal dismounts (void rescue, death rescue, cleanup) must bypass the racer exit lock.
+    private final Set<UUID> forcedVehicleExits = new HashSet<>();
     private SchedulerCompat.TaskHandle countdownLightTask;
     private SchedulerCompat.TaskHandle countdownCheckTask;
     private SchedulerCompat.TaskHandle countdownGoTask;
@@ -164,6 +167,8 @@ public class RaceManager {
         Location previousLocation;
         org.bukkit.GameMode previousMode;
         SchedulerCompat.TaskHandle followTask;
+        boolean recoveryLocationCreated;
+        boolean recoveryModeStored;
     }
     // Leader finish time per lap
     private final Map<Integer, Long> lapLeaderFinishTimes = new HashMap<>();
@@ -260,6 +265,10 @@ public class RaceManager {
     public boolean isRunning() { return running; }
     public boolean isRegistering() { return registering; }
     public boolean isCountdownActive() { return !countdownLockedParticipants.isEmpty(); }
+    /** @return true while this session still owns saved pre-race/back-window locations. */
+    public boolean hasPendingBackWindows() {
+        return !preLobbyLocations.isEmpty() || !preLobbyBackExpiresAt.isEmpty();
+    }
     public boolean isCountdownLocked(UUID playerId) {
         return playerId != null && countdownLockedParticipants.contains(playerId);
     }
@@ -291,10 +300,26 @@ public class RaceManager {
         java.util.UUID vehicleId = raceVehicleByPlayer.get(playerId);
         return vehicleId != null && vehicleId.equals(entity.getUniqueId());
     }
+
+    /** @return true when the entity is tracked or tagged by BoatRacing as a race-spawned boat. */
+    private boolean isPluginRaceBoat(org.bukkit.entity.Entity entity) {
+        if (entity == null) return false;
+        if (raceVehicleIds.contains(entity.getUniqueId())) return true;
+        try {
+            return entity.getPersistentDataContainer().has(
+                    new org.bukkit.NamespacedKey(plugin, "race_boat"),
+                    org.bukkit.persistence.PersistentDataType.BYTE);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
     public boolean shouldPreventVehicleExit(UUID playerId) {
         if (playerId == null) return false;
+        if (forcedVehicleExits.contains(playerId)) return false;
+        Player online = Bukkit.getPlayer(playerId);
+        if (online != null && (online.isDead() || !online.isOnline())) return false;
         RaceState st = states.get(playerId);
-        if (running && st != null && !st.finished) return true;
+        if (running && st != null && !st.finished && !st.forfeited) return true;
         return countdownLockedParticipants.contains(playerId);
     }
     public int getMandatoryPitstops() { return mandatoryPitstops; }
@@ -489,35 +514,60 @@ public class RaceManager {
         if (!running) return;
         running = false;
         voidRescueCooldowns.clear();
-        pendingDeathRespawns.clear();
+        preparePendingDeathRespawnsForRaceExit();
         preStartPenalties.clear();
         clearCountdownLock();
-        if (announce) {
-            announceResults();
-            raceEntryPaid.clear();
-        } else if (raceRefundOnCancel) {
-            refundEntryFees();
-        } else {
-            raceEntryPaid.clear();
-        }
-        fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), announce));
-        partyMode = false;
-        stopRaceReplayCapture(true);
-        cleanupRaceVehicles();
-        clearSpectators(true);
-        sendParticipantsBackAfterRace();
-        if (!preserveRecoveryOnShutdown && plugin.getCrashRecoveryStore() != null) {
-            java.util.Set<UUID> onlineIds = new java.util.HashSet<>();
-            for (UUID id : states.keySet()) {
-                Player online = Bukkit.getPlayer(id);
-                if (online != null && online.isOnline()) onlineIds.add(id);
+        try {
+            if (announce) {
+                try {
+                    announceResults();
+                } catch (Throwable throwable) {
+                    plugin.getLogger().warning("Failed to announce race results on " + getTrackName()
+                            + ": " + throwable.getMessage());
+                }
+                raceEntryPaid.clear();
+            } else if (raceRefundOnCancel) {
+                refundEntryFees();
+            } else {
+                raceEntryPaid.clear();
             }
-            if (!onlineIds.isEmpty()) plugin.getCrashRecoveryStore().clear(onlineIds);
+            fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), announce));
+            partyMode = false;
+            try {
+                stopRaceReplayCapture(true);
+            } catch (Throwable throwable) {
+                plugin.getLogger().finer("Failed to stop race replay capture: " + throwable.getMessage());
+            }
+            try {
+                cleanupRaceVehicles();
+            } catch (Throwable throwable) {
+                plugin.getLogger().finer("Failed to clean up race vehicles: " + throwable.getMessage());
+            }
+            try {
+                clearSpectators(true);
+            } catch (Throwable throwable) {
+                plugin.getLogger().finer("Failed to clear race spectators: " + throwable.getMessage());
+            }
+            try {
+                sendParticipantsBackAfterRace();
+            } catch (Throwable throwable) {
+                plugin.getLogger().warning("Failed to return race participants on " + getTrackName()
+                        + ": " + throwable.getMessage());
+            }
+            if (!preserveRecoveryOnShutdown && plugin.getCrashRecoveryStore() != null) {
+                java.util.Set<UUID> onlineIds = new java.util.HashSet<>();
+                for (UUID id : states.keySet()) {
+                    Player online = Bukkit.getPlayer(id);
+                    if (online != null && online.isOnline() && !pendingDeathRespawns.containsKey(id)) onlineIds.add(id);
+                }
+                if (!onlineIds.isEmpty()) plugin.getCrashRecoveryStore().clear(onlineIds);
+            }
+        } finally {
+            stopScoreboard();
+            clearPracticeSessionState();
+            states.clear();
+            registered.clear();
         }
-        stopScoreboard();
-        clearPracticeSessionState();
-        states.clear();
-        registered.clear();
     }
 
     public void reset() {
@@ -584,48 +634,46 @@ public class RaceManager {
         refreshMovementBounds();
         if (movementBounds != null && !movementBounds.contains(to.toVector())) return;
 
-        // Checkpoint progression
-        if (st.nextCheckpoint < track.getCheckpoints().size()) {
+        // Checkpoint progression. Process every gate crossed along the same movement segment:
+        // fast boats (or dense AutoTrace grids) can cross more than one gate per tick, and the
+        // old single-check/latch logic permanently skipped the next gate.
+        int checkpointCount = track.getCheckpoints().size();
+        boolean denseCheckpoints = checkpointCount >=
+                plugin.getConfig().getInt("racing.checkpoint-chat-threshold", 50);
+        while (st.nextCheckpoint < checkpointCount) {
             CheckpointShape next = track.getCheckpoints().get(st.nextCheckpoint);
-            boolean crossed = next.crossed(from, to);
-            if (crossed && !st.wasInCheckpoint) {
-                st.wasInCheckpoint = true;
-                st.nextCheckpoint++;
-                st.progressOrder = nextProgressOrder();
-                // AutoTrace routes can have hundreds of gates; announcing every one floods chat
-                // and audio. Dense tracks keep the progress in the action bar instead.
-                boolean denseCheckpoints = track.getCheckpoints().size() >=
-                        plugin.getConfig().getInt("racing.checkpoint-chat-threshold", 50);
-                if (!denseCheckpoints) {
-                    p.sendMessage(color(plugin.pref() + plugin.msg().get("race.checkpoint-reached", "num", String.valueOf(st.nextCheckpoint), "total", String.valueOf(track.getCheckpoints().size()))));
-                    p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.4f);
-                    es.jaie55.boatracing.cosmetics.CosmeticFx.playCheckpoint(p, track);
+            if (!next.crossed(from, to)) break;
+            st.nextCheckpoint++;
+            st.progressOrder = nextProgressOrder();
+            // AutoTrace routes can have hundreds of gates; announcing every one floods chat
+            // and audio. Dense tracks keep the progress in the action bar instead.
+            if (!denseCheckpoints) {
+                p.sendMessage(color(plugin.pref() + plugin.msg().get("race.checkpoint-reached", "num", String.valueOf(st.nextCheckpoint), "total", String.valueOf(checkpointCount))));
+                p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.4f);
+                es.jaie55.boatracing.cosmetics.CosmeticFx.playCheckpoint(p, track);
+            }
+            int lapNumber = st.lap + 1; // current lap number (1-based)
+            fireApiEvent(new es.jaie55.boatracing.api.event.CheckpointReachedEvent(
+                    apiView(), p, st.nextCheckpoint, checkpointCount, lapNumber));
+            int cpIndex = st.nextCheckpoint; // already incremented above
+            long nowMs = timeFor(st);
+            if (practiceMode) {
+                long sectorMillis = Math.max(0L, nowMs - st.lastCheckpointSplitMillis);
+                st.lastCheckpointSplitMillis = nowMs;
+                PracticeStatsManager stats = plugin.getPracticeStatsManager();
+                if (stats != null) {
+                    PracticeStatsManager.PracticeUpdate update = stats.recordSector(p.getUniqueId(), getTrackName(), cpIndex, sectorMillis);
+                    if (!denseCheckpoints) sendPracticeSectorFeedback(p, lapNumber, cpIndex, update);
                 }
-                int lapNumber = st.lap + 1; // current lap number (1-based)
-                fireApiEvent(new es.jaie55.boatracing.api.event.CheckpointReachedEvent(
-                        apiView(), p, st.nextCheckpoint, track.getCheckpoints().size(), lapNumber));
-                int cpIndex = st.nextCheckpoint; // already incremented above
-                long nowMs = timeFor(st);
-                if (practiceMode) {
-                    long sectorMillis = Math.max(0L, nowMs - st.lastCheckpointSplitMillis);
-                    st.lastCheckpointSplitMillis = nowMs;
-                    PracticeStatsManager stats = plugin.getPracticeStatsManager();
-                    if (stats != null) {
-                        PracticeStatsManager.PracticeUpdate update = stats.recordSector(p.getUniqueId(), getTrackName(), cpIndex, sectorMillis);
-                        if (!denseCheckpoints) sendPracticeSectorFeedback(p, lapNumber, cpIndex, update);
-                    }
-                } else if (!denseCheckpoints) {
-                    Map<Integer, Long> lapMap = sectorLeaderTimes.computeIfAbsent(lapNumber, k -> new HashMap<>());
-                    if (!lapMap.containsKey(cpIndex)) {
-                        lapMap.put(cpIndex, nowMs);
-                    } else {
-                        long gap = Math.max(0L, nowMs - lapMap.get(cpIndex));
-                        String msg = plugin.msg().get("race.sector-gap", "cp", String.valueOf(cpIndex), "lap", String.valueOf(lapNumber), "player", p.getName(), "gap", formatSeconds(gap));
-                        for (Player r : raceAudience(statesToPlayers())) r.sendMessage(color(msg));
-                    }
+            } else if (!denseCheckpoints) {
+                Map<Integer, Long> lapMap = sectorLeaderTimes.computeIfAbsent(lapNumber, k -> new HashMap<>());
+                if (!lapMap.containsKey(cpIndex)) {
+                    lapMap.put(cpIndex, nowMs);
+                } else {
+                    long gap = Math.max(0L, nowMs - lapMap.get(cpIndex));
+                    String msg = plugin.msg().get("race.sector-gap", "cp", String.valueOf(cpIndex), "lap", String.valueOf(lapNumber), "player", p.getName(), "gap", formatSeconds(gap));
+                    for (Player r : raceAudience(statesToPlayers())) r.sendMessage(color(msg));
                 }
-            } else if (!crossed && st.wasInCheckpoint) {
-                st.wasInCheckpoint = false;
             }
         }
 
@@ -689,7 +737,6 @@ public class RaceManager {
                 st.lap++;
                 st.nextCheckpoint = 0;
                 st.progressOrder = nextProgressOrder();
-                st.wasInCheckpoint = false;
                 if (!practiceMode && plugin.getStatsManager() != null && lapDurationMs > 0) {
                     plugin.getStatsManager().updatePlayerBestLap(p.getUniqueId(), lapDurationMs, getTrackName(), totalLaps);
                 }
@@ -882,32 +929,53 @@ public class RaceManager {
 
     /** Returns racers who fall into the void to their last checkpoint. */
     private boolean checkVoidRescue(Player player, RaceState state) {
+        if (player == null || state == null || player.isDead()) return false;
         if (!plugin.getConfig().getBoolean("racing.void-safety.enabled", true)) return false;
         double threshold = plugin.getConfig().getDouble("racing.void-safety.y", -30.0);
-        if (player.getLocation().getY() > threshold) return false;
+        double trackMinY = trackReferenceMinY();
+        boolean deepTrack = Double.isFinite(trackMinY) && trackMinY <= threshold + 1.0;
+        double rescueFloorY = deepTrack ? trackMinY - 16.0 : threshold;
+        if (player.getLocation().getY() > rescueFloorY) return false;
         long now = System.currentTimeMillis();
-        Long cooldown = voidRescueCooldowns.get(player.getUniqueId());
+        UUID playerId = player.getUniqueId();
+        Long cooldown = voidRescueCooldowns.get(playerId);
         if (cooldown != null && now < cooldown) return false;
 
         Location target = lastCheckpointLocation(state);
-        if (target == null) target = firstStartLocation();
-        // Never teleport back to a location that is still below the void threshold; that caused
-        // an endless rescue loop on tracks built below the configured Y level.
-        if (target == null || target.getY() <= threshold + 1.0) {
+        if (target == null || !isSafeRaceRespawn(target)) {
             Location start = firstStartLocation();
-            if (start != null && start.getY() > threshold + 1.0) target = start;
-            else return false;
+            target = start != null && isSafeRaceRespawn(start) ? start : null;
         }
+        if (target == null || target.getWorld() == null) return false;
 
-        voidRescueCooldowns.put(player.getUniqueId(), now + 3000L);
-        cleanupRaceVehicleForPlayer(player.getUniqueId());
-        player.teleport(target);
+        voidRescueCooldowns.put(playerId, now + 3000L);
+        cleanupRaceVehicleForPlayer(playerId);
+        if (!teleportRacer(player, target)) {
+            // A protection plugin cancelled the teleport; don't spawn an unreachable boat or spam
+            // every movement event. Retry shortly if the player keeps falling.
+            voidRescueCooldowns.put(playerId, now + 1000L);
+            return false;
+        }
         player.setFallDistance(0f);
         player.setVelocity(new Vector(0, 0, 0));
         player.setNoDamageTicks(20);
         spawnRescueVehicle(player, target);
         player.sendMessage(color(plugin.pref() + plugin.msg().get("race.void-rescue")));
         return true;
+    }
+
+    /** Teleports and verifies the player actually arrived in the target world. */
+    private boolean teleportRacer(Player player, Location target) {
+        if (player == null || target == null || target.getWorld() == null) return false;
+        try {
+            if (!player.teleport(target)) return false;
+            World world = player.getWorld();
+            if (world == null || !world.equals(target.getWorld())) return false;
+            return player.getLocation().distanceSquared(target) <= 16.0;
+        } catch (Throwable throwable) {
+            plugin.getLogger().finer("Failed to teleport racer " + player.getName() + ": " + throwable.getMessage());
+            return false;
+        }
     }
 
     private Location lastCheckpointLocation(RaceState state) {
@@ -964,7 +1032,7 @@ public class RaceManager {
         registerRaceVehicle(player.getUniqueId(), spawned);
         if (!spawned.addPassenger(player)) {
             SchedulerCompat.runNow(plugin, () -> {
-                if (spawned.isValid()) spawned.addPassenger(player);
+                if (spawned.isValid() && player.isOnline() && !player.isInsideVehicle()) spawned.addPassenger(player);
             });
         }
     }
@@ -1072,25 +1140,43 @@ public class RaceManager {
         return null;
     }
 
+    private void applyRacerDeathProtection(org.bukkit.event.entity.PlayerDeathEvent event) {
+        if (event == null) return;
+        try {
+            event.setKeepInventory(true);
+            event.setKeepLevel(true);
+            event.setShouldDropExperience(false);
+            event.setDroppedExp(0);
+            if (event.getDrops() != null) event.getDrops().clear();
+        } catch (Throwable ignored) {
+        }
+    }
+
     /**
      * Handles a racer dying mid-race: keeps their inventory/level and remembers the race boat
      * location so they respawn in the race world instead of the bed/world spawn (which used to
-     * leave racers in the wrong world when the track is in another world).
+     * leave racers in the wrong world when the track is in another world). Deaths during the
+     * pre-race countdown are also protected: the player is withdrawn from the countdown and
+     * respawns at the location they would have been returned to.
      */
     public boolean onRacerDeath(Player player, org.bukkit.event.entity.PlayerDeathEvent event) {
-        if (player == null || !running) return false;
+        if (player == null) return false;
         UUID id = player.getUniqueId();
-        RaceState state = states.get(id);
-        if (state == null || state.finished || state.forfeited) return false;
-        if (event != null) {
-            try {
-                event.setKeepInventory(true);
-                event.setKeepLevel(true);
-                event.setShouldDropExperience(false);
-                event.setDroppedExp(0);
-                if (event.getDrops() != null) event.getDrops().clear();
-            } catch (Throwable ignored) {
-            }
+        boolean countdownDeath = !running && isCountdownLocked(id);
+        RaceState state = running ? states.get(id) : null;
+        if (running && (state == null || state.finished || state.forfeited)) return false;
+        if (!running && !countdownDeath) return false;
+        applyRacerDeathProtection(event);
+        if (countdownDeath) {
+            Location current = player.getLocation().clone();
+            Location target = resolveExitRespawnTarget(id, current, true);
+            if (target == null || target.getWorld() == null) target = current;
+            pendingDeathRespawns.put(id, target);
+            countdownLockedParticipants.remove(id);
+            countdownWithdrawnParticipants.add(id);
+            cleanupRaceVehicleDeferred(id);
+            if (countdownLockedParticipants.isEmpty()) abortEmptyCountdown();
+            return true;
         }
         Location target = raceRespawnLocation(player, state);
         if (target == null || target.getWorld() == null) return false;
@@ -1107,9 +1193,15 @@ public class RaceManager {
         if (target == null) return false;
         target = target.clone();
         RaceState state = states.get(id);
-        if (!running || state == null || state.finished || state.forfeited) {
+        boolean activeRace = running && state != null && !state.finished && !state.forfeited;
+        if (!activeRace) {
+            // Race stopped/forfeited while the player was on the death screen: respawn where
+            // they were returned to, not at the bed/world spawn in a possibly wrong world.
             pendingDeathRespawns.remove(id);
-            return false;
+            if (target.getWorld() == null) return false;
+            event.setRespawnLocation(target);
+            clearRecoveryFor(id);
+            return true;
         }
         World raceWorld = trackWorld();
         if (target.getWorld() == null && raceWorld != null) target.setWorld(raceWorld);
@@ -1125,6 +1217,12 @@ public class RaceManager {
         return true;
     }
 
+    private boolean isActiveRacer(UUID playerId) {
+        if (playerId == null || !running) return false;
+        RaceState state = states.get(playerId);
+        return state != null && !state.finished && !state.forfeited;
+    }
+
     private void restoreRacerAfterDeath(Player player) {
         if (player == null || !player.isOnline()) return;
         UUID id = player.getUniqueId();
@@ -1135,13 +1233,12 @@ public class RaceManager {
         World raceWorld = trackWorld();
         Location target = raceRespawnLocation(player, state);
         if (target == null) target = fallback;
+        target = target.clone();
         if (target.getWorld() == null && raceWorld != null) {
-            target = target.clone();
             target.setWorld(raceWorld);
         }
         if (target.getWorld() == null) return;
         if (raceWorld != null && !raceWorld.equals(target.getWorld())) {
-            target = target.clone();
             target.setWorld(raceWorld);
         }
         Entity vehicle = trackedRaceVehicle(id);
@@ -1151,27 +1248,122 @@ public class RaceManager {
                 && isSafeRaceRespawn(vehicle.getLocation());
         if (!existingBoat) {
             cleanupRaceVehicleForPlayer(id);
-            player.teleport(target);
+            if (!teleportRacer(player, target)) {
+                retryRestoreAfterDeath(player, id, 2);
+                return;
+            }
             resetRacerAfterRespawn(player);
             spawnRescueVehicle(player, target);
             return;
         }
         if (player.isInsideVehicle() && !vehicle.equals(player.getVehicle())) {
             Entity oldVehicle = player.getVehicle();
-            if (oldVehicle != null) oldVehicle.removePassenger(player);
+            if (oldVehicle != null) {
+                try { oldVehicle.removePassenger(player); } catch (Throwable ignored) { }
+            }
         }
         Location boatLocation = vehicle.getLocation().clone();
-        player.teleport(boatLocation);
+        if (!teleportRacer(player, boatLocation)) {
+            retryRestoreAfterDeath(player, id, 2);
+            return;
+        }
         resetRacerAfterRespawn(player);
         if (!vehicle.addPassenger(player)) {
             SchedulerCompat.runLater(plugin, () -> {
-                if (player.isOnline() && vehicle.isValid() && running
-                        && states.containsKey(id) && !player.isInsideVehicle()) {
-                    player.teleport(vehicle.getLocation());
+                if (!isActiveRacer(id) || !player.isOnline() || !vehicle.isValid() || player.isInsideVehicle()) return;
+                if (teleportRacer(player, vehicle.getLocation().clone())) {
+                    resetRacerAfterRespawn(player);
                     vehicle.addPassenger(player);
                 }
             }, 1L);
         }
+    }
+
+    /** Retries a cancelled death-respawn teleport before falling back to a fresh rescue boat. */
+    private void retryRestoreAfterDeath(Player player, UUID id, int retriesLeft) {
+        if (retriesLeft <= 0 || !isActiveRacer(id)) return;
+        SchedulerCompat.runLater(plugin, () -> {
+            if (!isActiveRacer(id) || player == null || !player.isOnline()) return;
+            RaceState state = states.get(id);
+            if (state == null) return;
+            World raceWorld = trackWorld();
+            Entity vehicle = trackedRaceVehicle(id);
+            boolean existingBoat = vehicle != null && vehicle.isValid() && isBoatEntity(vehicle)
+                    && vehicle.getWorld() != null
+                    && (raceWorld == null || raceWorld.equals(vehicle.getWorld()))
+                    && isSafeRaceRespawn(vehicle.getLocation());
+            if (existingBoat) {
+                if (player.isInsideVehicle() && vehicle.equals(player.getVehicle())) return;
+                if (teleportRacer(player, vehicle.getLocation().clone())) {
+                    resetRacerAfterRespawn(player);
+                    if (!vehicle.equals(player.getVehicle())) {
+                        if (player.isInsideVehicle()) {
+                            Entity oldVehicle = player.getVehicle();
+                            if (oldVehicle != null) {
+                                try { oldVehicle.removePassenger(player); } catch (Throwable ignored) { }
+                            }
+                        }
+                        vehicle.addPassenger(player);
+                    }
+                    return;
+                }
+                retryRestoreAfterDeath(player, id, retriesLeft - 1);
+                return;
+            }
+            Location target = raceRespawnLocation(player, state);
+            if (target == null) {
+                retryRestoreAfterDeath(player, id, retriesLeft - 1);
+                return;
+            }
+            if (teleportRacer(player, target)) {
+                resetRacerAfterRespawn(player);
+                spawnRescueVehicle(player, target);
+            } else {
+                retryRestoreAfterDeath(player, id, retriesLeft - 1);
+            }
+        }, 1L);
+    }
+
+    /** Resolves where a dead racer should respawn once the race/countdown teardown returns players. */
+    private Location resolveExitRespawnTarget(UUID playerId, Location fallback, boolean rejectedPath) {
+        if (playerId == null) return fallback;
+        Location prev = preLobbyLocations.get(playerId);
+        Location lobby = getLobbyLocation();
+        if (rejectedPath) {
+            if (lobbyReturnAfterEnd || lobby == null) {
+                return prev != null && prev.getWorld() != null ? prev.clone() : fallback;
+            }
+            if (lobby.getWorld() == null) return fallback;
+            Long existingExpiresAt = preLobbyBackExpiresAt.get(playerId);
+            if (existingExpiresAt != null && existingExpiresAt > System.currentTimeMillis()) return fallback;
+            return lobby.clone();
+        }
+        if (lobbyReturnAfterEnd) {
+            return prev != null && prev.getWorld() != null ? prev.clone() : fallback;
+        }
+        if (lobby != null && lobby.getWorld() != null) {
+            Long existingExpiresAt = preLobbyBackExpiresAt.get(playerId);
+            if (existingExpiresAt != null && existingExpiresAt > System.currentTimeMillis()) return fallback;
+            return lobby.clone();
+        }
+        return fallback;
+    }
+
+    private void preparePendingDeathRespawnsForRaceExit() {
+        if (pendingDeathRespawns.isEmpty()) return;
+        for (Map.Entry<UUID, Location> entry : new ArrayList<>(pendingDeathRespawns.entrySet())) {
+            Location fallback = entry.getValue();
+            Location target = resolveExitRespawnTarget(entry.getKey(), fallback, false);
+            if (target != null && target.getWorld() != null) entry.setValue(target);
+        }
+    }
+
+    private void preparePendingDeathRespawnForExit(UUID playerId) {
+        if (playerId == null) return;
+        Location fallback = pendingDeathRespawns.get(playerId);
+        if (fallback == null) return;
+        Location target = resolveExitRespawnTarget(playerId, fallback, false);
+        if (target != null && target.getWorld() != null) pendingDeathRespawns.put(playerId, target);
     }
 
     private void resetRacerAfterRespawn(Player player) {
@@ -1204,18 +1396,59 @@ public class RaceManager {
         return player != null && spectators.containsKey(player.getUniqueId());
     }
 
+    private void registerSpectatorRecovery(Player player, SpectatorState state) {
+        if (player == null || state == null || plugin.getCrashRecoveryStore() == null) return;
+        UUID playerId = player.getUniqueId();
+        try {
+            if (!plugin.getCrashRecoveryStore().hasPending(playerId)
+                    && state.previousLocation != null && state.previousLocation.getWorld() != null) {
+                java.util.Map<UUID, Location> homes = new java.util.HashMap<>();
+                homes.put(playerId, state.previousLocation.clone());
+                plugin.getCrashRecoveryStore().persist(homes, getTrackName());
+                state.recoveryLocationCreated = true;
+            }
+            if (state.previousMode != null) {
+                plugin.getCrashRecoveryStore().persistMode(playerId, state.previousMode);
+                state.recoveryModeStored = true;
+            }
+        } catch (Throwable throwable) {
+            plugin.getLogger().finer("Failed to persist spectator recovery for " + player.getName() + ": " + throwable.getMessage());
+        }
+    }
+
+    private void clearSpectatorRecovery(UUID playerId, SpectatorState state) {
+        if (playerId == null || state == null || plugin.getCrashRecoveryStore() == null) return;
+        try {
+            if (state.recoveryLocationCreated) {
+                plugin.getCrashRecoveryStore().remove(playerId);
+            } else if (state.recoveryModeStored) {
+                plugin.getCrashRecoveryStore().clearMode(playerId);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Puts the player in spectator mode to watch this race. */
     public boolean spectate(Player player) {
         if (player == null || !running) return false;
         if (isSpectating(player)) return false;
-        if (isCountdownLocked(player.getUniqueId())) return false;
-        if (isRegistering() && registered.contains(player.getUniqueId())) return false;
-        if (isParticipant(player.getUniqueId()) && !isLiveFinished(player.getUniqueId())) return false;
+        UUID playerId = player.getUniqueId();
+        if (isCountdownLocked(playerId)) return false;
+        if (isRegistering() && registered.contains(playerId)) return false;
+        if (isParticipant(playerId) && !isLiveFinished(playerId)) return false;
+        for (RaceManager other : plugin.getAllRaceManagers()) {
+            if (other == null || other == this) continue;
+            if (other.isSpectating(player)) return false;
+            if (other.isCountdownActive() && other.isCountdownLocked(playerId)) return false;
+            if (other.isRegistering() && other.getRegistered().contains(playerId)) return false;
+            if (other.isRunning() && other.isParticipant(playerId) && !other.isLiveFinished(playerId)) return false;
+        }
 
         SpectatorState s = new SpectatorState();
         s.previousLocation = player.getLocation().clone();
         s.previousMode = player.getGameMode();
-        spectators.put(player.getUniqueId(), s);
+        spectators.put(playerId, s);
+        registerSpectatorRecovery(player, s);
 
         player.setGameMode(org.bukkit.GameMode.SPECTATOR);
         Player target = pickSpectatorTarget();
@@ -1231,26 +1464,60 @@ public class RaceManager {
     /** Removes spectator mode and optionally returns the player to their previous location. */
     public boolean stopSpectating(Player player, boolean teleportBack) {
         if (player == null) return false;
-        SpectatorState s = spectators.remove(player.getUniqueId());
+        UUID playerId = player.getUniqueId();
+        SpectatorState s = spectators.remove(playerId);
         if (s == null) return false;
         if (s.followTask != null) s.followTask.cancel();
         plugin.getLogger().fine("Player " + player.getName() + " stopped spectating track " + getTrackName() + ".");
         if (player.isOnline()) {
             if (s.previousMode != null) player.setGameMode(s.previousMode);
             if (teleportBack && s.previousLocation != null && s.previousLocation.getWorld() != null) {
-                player.teleport(s.previousLocation);
+                try {
+                    player.teleport(s.previousLocation);
+                } catch (Throwable throwable) {
+                    plugin.getLogger().finer("Failed to teleport spectator " + player.getName() + " back: " + throwable.getMessage());
+                }
             }
             player.sendMessage(color(plugin.pref() + plugin.msg().get("race.spectate.left")));
         }
+        clearSpectatorRecovery(playerId, s);
         return true;
     }
 
-    /** Cleans up spectator state when a player disconnects mid-race. */
+    /** Cleans up player/session state when a player disconnects mid-race or during registration. */
     public void onPlayerQuit(UUID playerId) {
-        if (playerId != null) pendingDeathRespawns.remove(playerId);
+        if (playerId == null) return;
+
+        // Keep a pending respawn target alive through a quit on the death screen when the race
+        // has already been torn down (the normal recovery entry may have been consumed then).
+        Location pendingDeath = pendingDeathRespawns.remove(playerId);
+        if (pendingDeath != null && pendingDeath.getWorld() != null
+                && plugin.getCrashRecoveryStore() != null
+                && !plugin.getCrashRecoveryStore().hasPending(playerId)) {
+            java.util.Map<UUID, Location> homes = new java.util.HashMap<>();
+            homes.put(playerId, pendingDeath.clone());
+            plugin.getCrashRecoveryStore().persist(homes, getTrackName());
+        }
+
+        // Registered lobby disconnect: remove from the roster and persist the original location
+        // so a later cancel/restart cannot strand the player at the lobby with no way back.
+        if (registering && registered.remove(playerId)) {
+            persistAndDiscardPreLobby(playerId);
+        }
+
+        // Countdown disconnect: unlock the quitting UUID (otherwise VehicleExitEvent would cancel
+        // the server's quit dismount) and remove its grid boat after the disconnect completes.
+        if (isCountdownLocked(playerId)) {
+            countdownLockedParticipants.remove(playerId);
+            countdownWithdrawnParticipants.add(playerId);
+            persistAndDiscardPreLobby(playerId);
+            cleanupRaceVehicleDeferred(playerId);
+            if (countdownLockedParticipants.isEmpty()) abortEmptyCountdown();
+        }
+
         SpectatorState s = spectators.remove(playerId);
         if (s != null && s.followTask != null) s.followTask.cancel();
-        if (s != null && playerId != null) {
+        if (s != null) {
             Player quitting = Bukkit.getPlayer(playerId);
             if (quitting != null && s.previousMode != null && quitting.getGameMode() == org.bukkit.GameMode.SPECTATOR) {
                 quitting.setGameMode(s.previousMode);
@@ -1262,19 +1529,47 @@ public class RaceManager {
                 homes.put(playerId, s.previousLocation);
                 plugin.getCrashRecoveryStore().persist(homes, getTrackName());
             }
+            if (s.previousMode != null && plugin.getCrashRecoveryStore() != null) {
+                try {
+                    plugin.getCrashRecoveryStore().persistMode(playerId, s.previousMode);
+                } catch (Throwable ignored) {
+                }
+            }
         }
+
         // Disconnecting racers count as DNF so the race can keep going and results stay accurate.
-        if (running && playerId != null) {
+        if (running) {
             RaceState state = states.get(playerId);
             if (state != null && !state.finished) {
                 state.forfeited = true;
                 state.finished = true;
-                cleanupRaceVehicleOnQuit(playerId);
+                persistAndDiscardPreLobby(playerId);
+                cleanupRaceVehicleDeferred(playerId);
                 if (!practiceMode) {
                     broadcast(color(plugin.msg().get("race.dnf", "player", resolveResultName(playerId))));
                 }
-                checkAllFinished();
+                // Defer finalization: if this was the last racer, stopRace/sendParticipantsBack
+                // must not teleport the quitting player or touch recovery during PlayerQuitEvent.
+                try {
+                    SchedulerCompat.runNow(plugin, () -> {
+                        if (plugin.isEnabled() && running) checkAllFinished();
+                    });
+                } catch (Throwable ignored) {
+                }
             }
+        }
+    }
+
+    /** Keeps a quitting player's original location in crash recovery, then drops lobby mappings. */
+    private void persistAndDiscardPreLobby(UUID playerId) {
+        if (playerId == null) return;
+        Location prev = preLobbyLocations.remove(playerId);
+        preLobbyBackExpiresAt.remove(playerId);
+        cancelBackExpiryTask(playerId);
+        if (prev != null && prev.getWorld() != null && plugin.getCrashRecoveryStore() != null) {
+            java.util.Map<UUID, Location> homes = new java.util.HashMap<>();
+            homes.put(playerId, prev.clone());
+            plugin.getCrashRecoveryStore().persist(homes, getTrackName());
         }
     }
 
@@ -1300,6 +1595,7 @@ public class RaceManager {
         s.previousLocation = player.getLocation().clone();
         s.previousMode = player.getGameMode();
         spectators.put(player.getUniqueId(), s);
+        registerSpectatorRecovery(player, s);
 
         player.setGameMode(org.bukkit.GameMode.SPECTATOR);
         Player target = pickSpectatorTarget();
@@ -2401,7 +2697,11 @@ public class RaceManager {
         } else {
             capturePreLobbyLocation(p);
         }
-        teleportToLobbyIfEnabled(p);
+        if (teleportToLobbyIfEnabled(p)) {
+            // Persist immediately so a server crash while waiting in the lobby still returns the
+            // player to their pre-race location on the next join.
+            persistRecoveryLocations(java.util.Collections.singletonList(p));
+        }
         p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.joined", "laps", String.valueOf(totalLaps))));
         p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
         broadcast(color(plugin.msg().get("race.registration.player-joined", "player", p.getName(), "count", String.valueOf(registered.size()))));
@@ -2439,6 +2739,7 @@ public class RaceManager {
         }
         st.forfeited = true;
         st.finished = true;
+        preparePendingDeathRespawnForExit(id);
         fireApiEvent(new es.jaie55.boatracing.api.event.RaceForfeitEvent(apiView(), p, st.lap, st.nextCheckpoint));
 
         Scoreboard our = scoreboards.get(id);
@@ -2463,6 +2764,8 @@ public class RaceManager {
         sidebarDisabledPlayers.remove(id);
         overlayPlayers.remove(id);
         previousSidebarObjectives.remove(id);
+        cachedSidebarLines.remove(id);
+        cachedSidebarSignatures.remove(id);
         simpleScoreHiddenByBoatRacing.remove(id);
         trySimpleScoreShow(p);
 
@@ -2541,6 +2844,48 @@ public class RaceManager {
         return true;
     }
 
+    /**
+     * Quit-safe practice teardown: never calls Player#leaveVehicle (which can fire a dangling
+     * PlayerTeleportEvent during PlayerQuitEvent) and removes tracked boats on the next tick.
+     */
+    public boolean leavePracticeOnQuit(Player player) {
+        if (player == null) return false;
+        UUID playerId = player.getUniqueId();
+        boolean participant = isParticipant(playerId);
+        boolean countdownOnly = !participant && practiceMode && isCountdownLocked(playerId);
+        if (!practiceMode || (!participant && !countdownOnly)) return false;
+
+        if (countdownOnly) {
+            fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), false));
+            running = false;
+            closeRegistrationWindow();
+            clearCountdownLock();
+            cleanupRaceVehiclesOnDisconnect();
+            preStartPenalties.clear();
+            partyMode = false;
+            persistAndDiscardPreLobby(playerId);
+            clearSpectators(true);
+            stopScoreboard();
+            clearPracticeSessionState();
+            registered.clear();
+            return true;
+        }
+
+        fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), false));
+        running = false;
+        closeRegistrationWindow();
+        clearCountdownLock();
+        cleanupRaceVehiclesOnDisconnect();
+        states.remove(playerId);
+        partyMode = false;
+        persistAndDiscardPreLobby(playerId);
+        clearSpectators(true);
+        stopScoreboard();
+        clearPracticeSessionState();
+        registered.clear();
+        return true;
+    }
+
     public boolean forceStart() {
         if (running || isCountdownActive()) return false;
         closeRegistrationWindow();
@@ -2583,7 +2928,7 @@ public class RaceManager {
             if (p != null && p.isOnline()) participants.add(p);
         }
         if (participants.isEmpty()) {
-            restoreLobbyForRegistered(true);
+            restoreLobbyForRegistered(false);
             cancelAllBackExpiryTasks();
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
@@ -2594,7 +2939,7 @@ public class RaceManager {
         }
         int required = Math.max(1, minPlayersToStart);
         if (participants.size() < required) {
-            restoreLobbyForRegistered(true);
+            restoreLobbyForRegistered(false);
             cancelAllBackExpiryTasks();
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
@@ -2609,7 +2954,7 @@ public class RaceManager {
         }
         List<Player> placed = placeAtStartsWithBoats(participants);
         if (placed.isEmpty()) {
-            restoreLobbyForRegistered(true);
+            restoreLobbyForRegistered(false);
             cancelAllBackExpiryTasks();
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
@@ -2621,7 +2966,7 @@ public class RaceManager {
         if (placed.size() < participants.size()) broadcast(color(plugin.msg().get("race.some-not-placed")));
         if (placed.size() < required) {
             cleanupRaceVehicles();
-            restoreLobbyForRegistered(true);
+            restoreLobbyForRegistered(false);
             cancelAllBackExpiryTasks();
             preLobbyLocations.clear();
             preLobbyBackExpiresAt.clear();
@@ -2668,7 +3013,8 @@ public class RaceManager {
                 raceEntryPaid.clear();
             }
             preStartPenalties.clear();
-            pendingDeathRespawns.clear();
+            // Do not drop pendingDeathRespawns: a racer who died during the countdown still
+            // needs the override when they click respawn (the target was already resolved then).
             practiceMode = false;
             for (Player p : recips) {
                 sendRejectedParticipantBack(p);
@@ -2685,6 +3031,31 @@ public class RaceManager {
             return true;
         }
         return false;
+    }
+
+    /** Aborts a countdown whose entire roster has disconnected or died; keeps pending respawns. */
+    private void abortEmptyCountdown() {
+        clearCountdownLock();
+        cleanupRaceVehicles();
+        if (raceRefundOnCancel) {
+            refundEntryFees();
+        } else {
+            raceEntryPaid.clear();
+        }
+        preStartPenalties.clear();
+        running = false;
+        closeRegistrationWindow();
+        partyMode = false;
+        fireApiEvent(new es.jaie55.boatracing.api.event.RaceStopEvent(apiView(), apiResults(), false));
+        stopRaceReplayCapture(true);
+        try {
+            clearSpectators(true);
+        } catch (Throwable ignored) {
+        }
+        states.clear();
+        registered.clear();
+        stopScoreboard();
+        clearPracticeSessionState();
     }
 
     public BackResult returnToSavedLocation(Player p) {
@@ -2707,7 +3078,14 @@ public class RaceManager {
         preLobbyBackExpiresAt.remove(playerId);
         cancelBackExpiryTask(playerId);
         dismountVehicle(p, true);
-        if (!p.teleport(prev)) {
+        boolean teleported;
+        try {
+            teleported = p.teleport(prev);
+        } catch (Throwable throwable) {
+            plugin.getLogger().finer("Failed to return " + p.getName() + " to saved location: " + throwable.getMessage());
+            teleported = false;
+        }
+        if (!teleported) {
             preLobbyLocations.putIfAbsent(playerId, prev);
             return BackResult.NO_LOCATION;
         }
@@ -2720,7 +3098,17 @@ public class RaceManager {
     private void dismountVehicle(Player p, boolean removeRaceBoat) {
         if (p == null || !p.isInsideVehicle()) return;
         org.bukkit.entity.Entity vehicle = p.getVehicle();
-        p.leaveVehicle();
+        boolean wasForced = forcedVehicleExits.add(p.getUniqueId());
+        try {
+            p.leaveVehicle();
+            if (p.isInsideVehicle() && vehicle != null && vehicle.equals(p.getVehicle())) {
+                vehicle.removePassenger(p);
+            }
+        } catch (Throwable throwable) {
+            plugin.getLogger().finer("Failed to dismount " + p.getName() + ": " + throwable.getMessage());
+        } finally {
+            if (wasForced) forcedVehicleExits.remove(p.getUniqueId());
+        }
         if (vehicle == null || !removeRaceBoat) return;
         boolean raceBoat = raceVehicleIds.contains(vehicle.getUniqueId());
         if (!raceBoat) {
@@ -2731,9 +3119,14 @@ public class RaceManager {
             } catch (Throwable ignored) {
             }
         }
-        if (raceBoat && (vehicle.getType().name().endsWith("BOAT") || vehicle.getType().name().endsWith("RAFT"))) {
+        if (raceBoat && isBoatEntity(vehicle)) {
             raceVehicleIds.remove(vehicle.getUniqueId());
-            vehicle.remove();
+            raceVehicleByPlayer.remove(p.getUniqueId(), vehicle.getUniqueId());
+            try {
+                vehicle.remove();
+            } catch (Throwable throwable) {
+                plugin.getLogger().finer("Failed to remove race boat: " + throwable.getMessage());
+            }
         }
     }
 
@@ -2743,7 +3136,7 @@ public class RaceManager {
         clearCountdownLock();
         partyMode = false;
         int count = registered.size();
-        restoreLobbyForRegistered(true);
+        restoreLobbyForRegistered(false);
         registered.clear();
         cancelAllBackExpiryTasks();
         preLobbyLocations.clear();
@@ -2786,20 +3179,33 @@ public class RaceManager {
         return snapshot;
     }
 
-    private void teleportToLobbyIfEnabled(Player p) {
-        if (p == null || !p.isOnline()) return;
+    private boolean teleportToLobbyIfEnabled(Player p) {
+        if (p == null || !p.isOnline()) return false;
         Location lobby = getLobbyLocation();
-        if (lobby == null) return;
+        if (lobby == null) return false;
         dismountVehicle(p, true);
-        p.teleport(lobby);
+        boolean teleported;
+        try {
+            teleported = p.teleport(lobby);
+        } catch (Throwable throwable) {
+            plugin.getLogger().finer("Failed to teleport " + p.getName() + " to lobby: " + throwable.getMessage());
+            teleported = false;
+        }
+        if (!teleported) return false;
         p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.lobby-teleported")));
+        return true;
     }
 
     private void sendParticipantsBackAfterRace() {
         for (UUID id : new ArrayList<>(states.keySet())) {
             Player p = Bukkit.getPlayer(id);
             if (p == null || !p.isOnline()) continue;
-            sendParticipantBackAfterRace(id, p);
+            try {
+                sendParticipantBackAfterRace(id, p);
+            } catch (Throwable throwable) {
+                plugin.getLogger().warning("Failed to return racer " + p.getName() + " after race: "
+                        + throwable.getMessage());
+            }
         }
     }
 
@@ -2908,8 +3314,19 @@ public class RaceManager {
         preLobbyBackExpiresAt.remove(playerId);
         cancelBackExpiryTask(playerId);
         if (prev != null && prev.getWorld() != null) {
-            p.teleport(prev);
+            boolean teleported;
+            try {
+                teleported = p.teleport(prev);
+            } catch (Throwable throwable) {
+                plugin.getLogger().finer("Failed to return " + p.getName() + " from lobby: " + throwable.getMessage());
+                teleported = false;
+            }
+            if (!teleported) {
+                preLobbyLocations.putIfAbsent(playerId, prev);
+                return;
+            }
             p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.lobby-returned")));
+            clearRecoveryFor(playerId);
         }
     }
 
@@ -2922,8 +3339,19 @@ public class RaceManager {
                 preLobbyBackExpiresAt.remove(id);
                 cancelBackExpiryTask(id);
                 if (prev != null && prev.getWorld() != null) {
-                    p.teleport(prev);
+                    boolean teleported;
+                    try {
+                        teleported = p.teleport(prev);
+                    } catch (Throwable throwable) {
+                        plugin.getLogger().finer("Failed to return " + p.getName() + " from lobby: " + throwable.getMessage());
+                        teleported = false;
+                    }
+                    if (!teleported) {
+                        preLobbyLocations.putIfAbsent(id, prev);
+                        continue;
+                    }
                     p.sendMessage(color(plugin.pref() + plugin.msg().get("race.registration.lobby-returned")));
+                    clearRecoveryFor(id);
                 }
             }
         }
@@ -2980,14 +3408,17 @@ public class RaceManager {
             org.bukkit.World w = Bukkit.getWorld(s.world);
             if (w == null) continue;
             Location loc = new Location(w, s.x, s.y, s.z, (float) s.yaw, 0.0f);
-            if (p.isInsideVehicle()) p.leaveVehicle();
-            p.teleport(loc);
+            if (p.isInsideVehicle()) {
+                try { p.leaveVehicle(); } catch (Throwable ignored) { }
+            }
             for (org.bukkit.entity.Entity nearby : w.getNearbyEntities(loc, 1.2, 1.2, 1.2)) {
-                // Never delete boats that already belong to another racer: with close start slots
-                // the cleanup radius used to remove the previous player's freshly spawned boat.
+                // Only clean up boats spawned by this plugin. Never destroy arbitrary player-owned
+                // boats parked near a start slot; and never delete boats already assigned to
+                // another racer on this grid (close start slots).
+                if (!isBoatEntity(nearby)) continue;
                 if (raceVehicleIds.contains(nearby.getUniqueId())) continue;
-                String type = nearby.getType().name();
-                if (type.endsWith("BOAT") || type.endsWith("RAFT")) nearby.remove();
+                if (!isPluginRaceBoat(nearby)) continue;
+                try { nearby.remove(); } catch (Throwable ignored) { }
             }
             String selectedBoat = plugin.getTeamManager()
                     .getTeamByMember(p.getUniqueId())
@@ -3004,11 +3435,23 @@ public class RaceManager {
             // This complements material-specific entity spawn on mixed API versions.
             applyBoatVariantReliably(spawned, normalizedBoat);
             registerRaceVehicle(p.getUniqueId(), spawned);
-
+            // Spawn before teleporting: if the boat cannot be created (or the teleport is
+            // blocked), the player stays at their previous location instead of being stranded
+            // on the start grid without a boat.
+            if (!teleportRacer(p, loc)) {
+                plugin.getLogger().warning("Could not teleport " + p.getName() + " to start slot #" + (i + 1) + "; removing spawned boat.");
+                raceVehicleIds.remove(spawned.getUniqueId());
+                raceVehicleByPlayer.remove(p.getUniqueId(), spawned.getUniqueId());
+                try { spawned.remove(); } catch (Throwable ignored) { }
+                continue;
+            }
             if (!spawned.addPassenger(p)) {
-                SchedulerCompat.runNow(plugin, () -> {
-                    if (spawned.isValid()) spawned.addPassenger(p);
-                });
+                try {
+                    SchedulerCompat.runNow(plugin, () -> {
+                        if (spawned.isValid() && p.isOnline() && !p.isInsideVehicle()) spawned.addPassenger(p);
+                    });
+                } catch (Throwable ignored) {
+                }
             }
             placed.add(p);
         }
@@ -3018,9 +3461,14 @@ public class RaceManager {
     private org.bukkit.entity.Vehicle spawnRaceVehicle(org.bukkit.World world, Location location, String preferredTypeName, boolean chestFallback) {
         java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
         if (preferredTypeName != null && !preferredTypeName.isBlank()) {
-            candidates.add(preferredTypeName.toUpperCase(Locale.ROOT));
+            candidates.add(preferredTypeName.trim().toUpperCase(Locale.ROOT));
         }
-        candidates.add(chestFallback ? "CHEST_BOAT" : "BOAT");
+        if (chestFallback) {
+            candidates.add("OAK_CHEST_BOAT");
+            candidates.add("OAK_BOAT");
+        } else {
+            candidates.add("OAK_BOAT");
+        }
 
         for (String candidate : candidates) {
             try {
@@ -3083,25 +3531,47 @@ public class RaceManager {
         if (playerId != null) raceVehicleByPlayer.put(playerId, vehicleId);
     }
 
+    private void removeRaceVehicleEntity(UUID vehicleId) {
+        if (vehicleId == null) return;
+        org.bukkit.entity.Entity trackedVehicle = Bukkit.getEntity(vehicleId);
+        if (trackedVehicle == null || !trackedVehicle.isValid()) return;
+        if (!isBoatEntity(trackedVehicle)) return;
+        try {
+            trackedVehicle.remove();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void removeRaceVehicleEntityLater(UUID vehicleId) {
+        if (vehicleId == null) return;
+        try {
+            SchedulerCompat.runNow(plugin, () -> removeRaceVehicleEntity(vehicleId));
+        } catch (Throwable ignored) {
+            // Plugin disabled/shutting down: the orphan boat cleanup on next start handles it.
+        }
+    }
+
     /**
-     * Removes the tracked race boat when a racer disconnects. We deliberately do not call
-     * Player#leaveVehicle here: on Paper 26.x dismounting during PlayerQuitEvent can fire a
-     * PlayerTeleportEvent with a null destination that makes WorldGuard throw a NullPointerException.
+     * Defers race-boat removal to the next tick when the owner is disconnecting or dying in a
+     * countdown. Calling Player#leaveVehicle or Entity#remove while the quitting player is still
+     * a passenger during PlayerQuitEvent/PlayerDeathEvent can fire a PlayerTeleportEvent with a
+     * null destination and make WorldGuard throw a NullPointerException on Paper 26.x.
      */
-    private void cleanupRaceVehicleOnQuit(UUID playerId) {
+    private void cleanupRaceVehicleDeferred(UUID playerId) {
         if (playerId == null) return;
         UUID vehicleId = raceVehicleByPlayer.remove(playerId);
         if (vehicleId == null) return;
         raceVehicleIds.remove(vehicleId);
-        org.bukkit.entity.Entity trackedVehicle = Bukkit.getEntity(vehicleId);
-        if (trackedVehicle == null || !trackedVehicle.isValid()) return;
-        String type = trackedVehicle.getType().name();
-        if (type.endsWith("BOAT") || type.endsWith("RAFT")) {
-            try {
-                trackedVehicle.remove();
-            } catch (Throwable ignored) {
-            }
-        }
+        removeRaceVehicleEntityLater(vehicleId);
+    }
+
+    /** Deferred cleanup of every tracked race vehicle for a disconnect/teardown path. */
+    private void cleanupRaceVehiclesOnDisconnect() {
+        if (raceVehicleIds.isEmpty() && raceVehicleByPlayer.isEmpty()) return;
+        java.util.List<UUID> ids = new ArrayList<>(raceVehicleIds);
+        raceVehicleIds.clear();
+        raceVehicleByPlayer.clear();
+        for (UUID vehicleId : ids) removeRaceVehicleEntityLater(vehicleId);
     }
 
     private void cleanupRaceVehicleForPlayer(UUID playerId) {
@@ -3116,13 +3586,7 @@ public class RaceManager {
         if (vehicleId == null) return;
 
         raceVehicleIds.remove(vehicleId);
-        org.bukkit.entity.Entity trackedVehicle = Bukkit.getEntity(vehicleId);
-        if (trackedVehicle != null && trackedVehicle.isValid()) {
-            String type = trackedVehicle.getType().name();
-            if (type.endsWith("BOAT") || type.endsWith("RAFT")) {
-                trackedVehicle.remove();
-            }
-        }
+        removeRaceVehicleEntity(vehicleId);
     }
 
     private void cleanupRaceVehicles() {
@@ -3132,19 +3596,17 @@ public class RaceManager {
         for (UUID playerId : new ArrayList<>(raceVehicleByPlayer.keySet())) {
             Player p = Bukkit.getPlayer(playerId);
             if (p != null && p.isOnline() && p.isInsideVehicle()) {
-                dismountVehicle(p, true);
+                try {
+                    dismountVehicle(p, true);
+                } catch (Throwable throwable) {
+                    plugin.getLogger().finer("Failed to dismount racer " + p.getName() + ": " + throwable.getMessage());
+                }
             }
         }
 
         // Then remove any remaining tracked race vehicles by entity id.
         for (UUID vehicleId : new ArrayList<>(raceVehicleIds)) {
-            org.bukkit.entity.Entity vehicle = Bukkit.getEntity(vehicleId);
-            if (vehicle != null && vehicle.isValid()) {
-                String type = vehicle.getType().name();
-                if (type.endsWith("BOAT") || type.endsWith("RAFT")) {
-                    vehicle.remove();
-                }
-            }
+            removeRaceVehicleEntity(vehicleId);
         }
 
         raceVehicleIds.clear();
@@ -3327,10 +3789,12 @@ public class RaceManager {
                         }
                     }
                     if (checkTaskRef[0] != null) checkTaskRef[0].cancel();
+                    java.util.Set<UUID> withdrawn = new java.util.HashSet<>(countdownWithdrawnParticipants);
                     clearCountdownLock();
                     List<Player> active = new ArrayList<>();
                     for (Player p : roster) {
-                        if (p != null && p.isOnline()) active.add(p);
+                        if (p != null && p.isOnline() && !p.isDead()
+                                && !withdrawn.contains(p.getUniqueId())) active.add(p);
                         else if (p != null) {
                             preStartPenalties.remove(p.getUniqueId());
                             refundEntryFee(p.getUniqueId());
@@ -3381,6 +3845,22 @@ public class RaceManager {
         if (countdownCheckTask != null) { try { countdownCheckTask.cancel(); } catch (Exception ignored) {} countdownCheckTask = null; }
         if (countdownGoTask != null) { try { countdownGoTask.cancel(); } catch (Exception ignored) {} countdownGoTask = null; }
         countdownLockedParticipants.clear();
+        countdownWithdrawnParticipants.clear();
+        resetCountdownLamps();
+    }
+
+    private void resetCountdownLamps() {
+        if (track == null) return;
+        for (TrackConfig.LightPos lp : track.getLights()) {
+            if (lp == null) continue;
+            org.bukkit.block.Block block = lp.getBlock();
+            if (block == null || block.getType() != Material.REDSTONE_LAMP) continue;
+            org.bukkit.block.data.BlockData data = block.getBlockData();
+            if (data instanceof org.bukkit.block.data.Lightable lightable && lightable.isLit()) {
+                lightable.setLit(false);
+                block.setBlockData(lightable, false);
+            }
+        }
     }
 
     // --- Scoreboard (sidebar) showing Lap, Checkpoints, and Time ---

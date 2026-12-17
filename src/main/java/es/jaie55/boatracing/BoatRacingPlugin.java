@@ -166,9 +166,11 @@ public class BoatRacingPlugin extends JavaPlugin {
 
     public RaceManager getRaceManagerByTrack(String trackName) {
         if (trackName == null || trackName.isBlank()) return null;
-        String key = normalizeTrackKey(trackName);
+        String key = resolveTrackSessionKey(trackName);
         if (key.equalsIgnoreCase("unsaved")) return raceManager;
-        return findRaceSessionByKey(key);
+        RaceManager session = findRaceSessionByKey(key);
+        if (session != null) return session;
+        return key.equalsIgnoreCase("unsaved") ? raceManager : null;
     }
 
     public RaceManager getOrCreateRaceManagerByTrack(String trackName) {
@@ -206,7 +208,9 @@ public class BoatRacingPlugin extends JavaPlugin {
             if (!e.getKey().equalsIgnoreCase(key)) continue;
             RaceManager rm = e.getValue();
             if (rm == null || (!rm.isRunning() && !rm.isRegistering() && !rm.isCountdownActive())) {
-                it.remove();
+                // Keep inactive sessions that still serve /race back windows (their expiry
+                // tasks and saved pre-race locations live in the RaceManager).
+                if (rm == null || !rm.hasPendingBackWindows()) it.remove();
             }
             break;
         }
@@ -458,9 +462,15 @@ public class BoatRacingPlugin extends JavaPlugin {
         return trackLibrary != null && trackLibrary.exists(name) && trackLibrary.select(name);
     }
 
-    private static String normalizeTrackKey(String name) {
+    private String normalizeTrackKey(String name) {
         if (name == null || name.isBlank()) return "unsaved";
-        return name.trim();
+        String trimmed = name.trim();
+        if (trimmed.equalsIgnoreCase("unsaved")) return "unsaved";
+        if (trackLibrary != null) {
+            String sanitized = trackLibrary.normalizeName(trimmed);
+            if (sanitized != null && !sanitized.isBlank()) return sanitized;
+        }
+        return trimmed;
     }
 
     private static String normalizeLanguageCode(String code) {
@@ -564,8 +574,17 @@ public class BoatRacingPlugin extends JavaPlugin {
         return true;
     }
 
-    private RaceManager getOrCreateRaceSession(String trackName) {
+    private String resolveTrackSessionKey(String trackName) {
         String key = normalizeTrackKey(trackName);
+        if (key.equalsIgnoreCase("unsaved") && trackLibrary != null
+                && trackLibrary.getCurrent() != null && !trackLibrary.getCurrent().isBlank()) {
+            return normalizeTrackKey(trackLibrary.getCurrent());
+        }
+        return key;
+    }
+
+    private RaceManager getOrCreateRaceSession(String trackName) {
+        String key = resolveTrackSessionKey(trackName);
         if (key.equalsIgnoreCase("unsaved")) return raceManager;
 
         RaceManager existing = findRaceSessionByKey(key);
@@ -627,6 +646,17 @@ public class BoatRacingPlugin extends JavaPlugin {
         return false;
     }
 
+    /** Exits spectator mode cleanly before a player joins a race or starts practice. */
+    private void stopSpectatingIfNeeded(org.bukkit.entity.Player player) {
+        if (player == null) return;
+        for (RaceManager rm : getAllRaceManagers()) {
+            if (rm != null && rm.isSpectating(player)) {
+                rm.stopSpectating(player, true);
+                return;
+            }
+        }
+    }
+
     /** True while the entity is a race-spawned boat tracked by any active race session. */
     private boolean isActiveRaceVehicle(org.bukkit.entity.Entity entity) {
         if (entity == null) return false;
@@ -644,6 +674,13 @@ public class BoatRacingPlugin extends JavaPlugin {
         long delay = retriesLeft == 2 ? 10L : 20L;
         SchedulerCompat.runLater(this, () -> {
             if (!player.isOnline()) return;
+            org.bukkit.GameMode savedMode = crashRecoveryStore.peekMode(player.getUniqueId());
+            if (savedMode != null) {
+                try {
+                    if (player.getGameMode() != savedMode) player.setGameMode(savedMode);
+                } catch (Throwable ignored) {
+                }
+            }
             try {
                 if (player.isInsideVehicle()) player.leaveVehicle();
             } catch (Throwable ignored) {
@@ -701,8 +738,10 @@ public class BoatRacingPlugin extends JavaPlugin {
         if (!trackExistsForRace(trackName)) return false;
         RaceManager rm = getOrCreateRaceSession(trackName);
         if (rm == null || rm.getTrack() == null || !rm.getTrack().isReady()) return false;
+        if (rm.isRunning() || rm.isRegistering() || rm.isCountdownActive()) return false;
 
         rm.loadSettings();
+        if (!rm.getTrack().isReady()) return false;
         int laps = rm.getTotalLaps();
         return rm.openRegistration(laps, null);
     }
@@ -782,7 +821,7 @@ public class BoatRacingPlugin extends JavaPlugin {
     public boolean startMapVote(Player initiator, java.util.Collection<String> requestedOptions, long seconds, String label) {
         java.util.LinkedHashSet<String> options = new java.util.LinkedHashSet<>();
         for (String raw : requestedOptions) {
-            String opt = normalizeTrackKey(raw);
+            String opt = resolveTrackSessionKey(raw);
             if (trackExistsForRace(opt)) options.add(opt);
         }
 
@@ -873,7 +912,7 @@ public class BoatRacingPlugin extends JavaPlugin {
         if (rm == null || !rm.isPracticeMode()) return;
         java.util.UUID playerId = player.getUniqueId();
         if (!rm.isParticipant(playerId) && !rm.isCountdownLocked(playerId)) return;
-        rm.leavePractice(player, false, false);
+        rm.leavePracticeOnQuit(player);
     }
 
     @Override
@@ -950,9 +989,9 @@ public class BoatRacingPlugin extends JavaPlugin {
     this.selectionVisualizer.startOrReload();
     // Movement listener for race tracking (skip if player hasn't changed block — massive perf gain)
         Bukkit.getPluginManager().registerEvents(new org.bukkit.event.Listener() {
-            @org.bukkit.event.EventHandler
+            @org.bukkit.event.EventHandler(ignoreCancelled = true)
             public void onMove(org.bukkit.event.player.PlayerMoveEvent e) {
-                if (e.getTo() == null) return;
+                if (e.isCancelled() || e.getTo() == null) return;
                 org.bukkit.Location from = e.getFrom();
                 org.bukkit.Location to = e.getTo();
                 // Do not skip events within one block for active racers: plane checkpoints and
@@ -1053,7 +1092,7 @@ public class BoatRacingPlugin extends JavaPlugin {
             @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
             public void onRacerRespawn(org.bukkit.event.player.PlayerRespawnEvent e) {
                 for (RaceManager rm : getAllRaceManagers()) {
-                    if (rm != null) rm.onRacerRespawn(e);
+                    if (rm != null && rm.onRacerRespawn(e)) return;
                 }
             }
         }, this);
@@ -1548,6 +1587,12 @@ public class BoatRacingPlugin extends JavaPlugin {
         }
     }
 
+    /** Clears per-track setup undo/redo snapshots after switching or replacing the selected track. */
+    public void clearSetupHistory() {
+        setupUndo.clear();
+        setupRedo.clear();
+    }
+
     /** Pushes the current checkpoints and finish so setup actions can be undone. */
     public void pushSetupHistory() {
         setupUndo.push(new SetupSnapshot(trackConfig.snapshotCheckpoints(), trackConfig.getFinish()));
@@ -1937,7 +1982,8 @@ public class BoatRacingPlugin extends JavaPlugin {
 
         // Allow console for diagnostic commands that answer to the sender directly.
         boolean consoleFriendly = !(sender instanceof Player) && args.length >= 1
-                && (args[0].equalsIgnoreCase("debug") || args[0].equalsIgnoreCase("extensions"));
+                && (args[0].equalsIgnoreCase("debug") || args[0].equalsIgnoreCase("extensions")
+                    || args[0].equalsIgnoreCase("version") || args[0].equalsIgnoreCase("reload"));
 
         // Allow other senders if there's a targeted player.
         if (other==null && !(sender instanceof Player) && !consoleCosmeticsAdmin && !consoleExtensionCommand
@@ -1948,10 +1994,12 @@ public class BoatRacingPlugin extends JavaPlugin {
 
         // Set the player to either the sender or target.
         Player p = (other==null) ? (sender instanceof Player ? (Player) sender : null) : other;
+        // Console-friendly commands answer to the sender directly when there is no targeted player.
+        CommandSender reply = p != null ? p : sender;
 
         if (command.getName().equalsIgnoreCase("boatracing")) {
             if (args.length == 0) {
-                p.sendMessage(Text.colorize(prefix + msg().get("race.usage.main", "label", label)));
+                reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.main", "label", label)));
                 return true;
             }
             // /boatracing extensions
@@ -1973,15 +2021,15 @@ public class BoatRacingPlugin extends JavaPlugin {
                 }
                 String current = getDescription().getVersion();
                 java.util.List<String> authors = getDescription().getAuthors();
-                p.sendMessage(Text.colorize(prefix + msg().get("plugin.version", "name", getName(), "version", current)));
+                reply.sendMessage(Text.colorize(prefix + msg().get("plugin.version", "name", getName(), "version", current)));
                 if (!authors.isEmpty()) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("plugin.authors", "authors", String.join(", ", authors))));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("plugin.authors", "authors", String.join(", ", authors))));
                 }
                 
 
                 boolean updatesEnabled = getConfig().getBoolean("updates.enabled", true);
                 if (!updatesEnabled) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("update.disabled")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("update.disabled")));
                     return true;
                 }
 
@@ -1990,15 +2038,16 @@ public class BoatRacingPlugin extends JavaPlugin {
                     updateChecker = new UpdateChecker(this, "boatracing", current);
                 }
                 if (!updateChecker.isChecked()) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("update.checking")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("update.checking")));
                     updateChecker.checkAsync();
                     // Poll a couple of times to deliver result to the user shortly after
-                    SchedulerCompat.runLater(this, () -> sendUpdateStatus(p), 40L);
-                    SchedulerCompat.runLater(this, () -> sendUpdateStatus(p), 100L);
+                    final CommandSender updateTarget = reply;
+                    SchedulerCompat.runLater(this, () -> sendUpdateStatus(updateTarget), 40L);
+                    SchedulerCompat.runLater(this, () -> sendUpdateStatus(updateTarget), 100L);
                     return true;
                 }
                 // Already have a result
-                sendUpdateStatus(p);
+                sendUpdateStatus(reply);
                 return true;
             }
             if (args[0].equalsIgnoreCase("reload")) {
@@ -2007,54 +2056,78 @@ public class BoatRacingPlugin extends JavaPlugin {
                     if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
-                // Persist current state, reload config and data
+                TeamManager replacementTeamManager = null;
+                boolean teamManagerSwapped = false;
                 setSyncSaves(true);
-                if (teamManager != null) teamManager.save();
-                if (statsManager != null) statsManager.save();
-                if (practiceStatsManager != null) practiceStatsManager.save();
-                if (practiceGhostManager != null) practiceGhostManager.save();
-                if (playerPrefsManager != null) playerPrefsManager.save();
-                reloadConfig();
-                // After reload, also merge any new defaults into config.yml
-                try { mergeConfigDefaults(); } catch (Exception ignored) { getLogger().finer("mergeConfigDefaults() during reload failed: " + ignored.getMessage()); }
-        this.prefix = Text.colorize(getConfig().getString("prefix", "&6[BoatRacing] "));
-        this.performanceProfile = es.jaie55.boatracing.util.PerformanceProfile.from(
-                getConfig().getString("performance.profile", "balanced"));
-                // Reconfigure debug logging on reload
-                applyDebugLevel();
-                applyApiSettings();
-                this.messageManager.reload();
-                if (extensionManager != null) extensionManager.reloadConfigs();
-                // Recreate team manager to re-read data and settings
-                if (this.teamManager != null) this.teamManager.closeSaver();
-                this.teamManager = new TeamManager(this);
-                if (this.statsManager == null) this.statsManager = new StatsManager(this);
-                else this.statsManager.reload();
-                if (this.practiceStatsManager == null) this.practiceStatsManager = new PracticeStatsManager(this);
-                else this.practiceStatsManager.reload();
-                if (this.practiceGhostManager == null) this.practiceGhostManager = new PracticeGhostManager(this);
-                else this.practiceGhostManager.reload();
-                if (this.playerPrefsManager == null) this.playerPrefsManager = new es.jaie55.boatracing.util.PlayerPrefsManager(this);
-                else this.playerPrefsManager.reload();
-                if (this.purchaseManager == null) this.purchaseManager = new es.jaie55.boatracing.cosmetics.CosmeticPurchaseManager(this);
-                else this.purchaseManager.reload();
-                setSyncSaves(false);
-                this.vaultEconomy = null;
-                if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
-                    try {
-                        this.vaultEconomy = new es.jaie55.boatracing.integrations.VaultEconomy(this);
-                    } catch (Throwable vaultError) {
-                        getLogger().warning("Failed to hook into Vault: " + vaultError.getMessage());
+                try {
+                    // Persist current state, reload config and data
+                    if (teamManager != null) teamManager.save();
+                    if (statsManager != null) statsManager.save();
+                    if (practiceStatsManager != null) practiceStatsManager.save();
+                    if (practiceGhostManager != null) practiceGhostManager.save();
+                    if (playerPrefsManager != null) playerPrefsManager.save();
+                    reloadConfig();
+                    // After reload, also merge any new defaults into config.yml
+                    try { mergeConfigDefaults(); } catch (Exception ignored) { getLogger().finer("mergeConfigDefaults() during reload failed: " + ignored.getMessage()); }
+                    this.prefix = Text.colorize(getConfig().getString("prefix", "&6[BoatRacing] "));
+                    this.performanceProfile = es.jaie55.boatracing.util.PerformanceProfile.from(
+                            getConfig().getString("performance.profile", "balanced"));
+                    // Reconfigure debug logging on reload
+                    applyDebugLevel();
+                    applyApiSettings();
+                    this.messageManager.reload();
+                    if (extensionManager != null) extensionManager.reloadConfigs();
+                    // Build the replacement before closing the old saver so a failed load never
+                    // leaves the plugin pointing at an already-closed manager.
+                    replacementTeamManager = new TeamManager(this);
+                    if (replacementTeamManager.isLoadFailed()) {
+                        throw new IllegalStateException("team data could not be loaded; keeping previous team manager");
                     }
+                    replacementTeamManager.setSyncSaves(true);
+                    if (this.teamManager != null) {
+                        try { this.teamManager.closeSaver(); } catch (Throwable closeError) {
+                            getLogger().finer("Failed to close old team saver: " + closeError.getMessage());
+                        }
+                    }
+                    this.teamManager = replacementTeamManager;
+                    teamManagerSwapped = true;
+                    if (this.statsManager == null) this.statsManager = new StatsManager(this);
+                    else this.statsManager.reload();
+                    if (this.practiceStatsManager == null) this.practiceStatsManager = new PracticeStatsManager(this);
+                    else this.practiceStatsManager.reload();
+                    if (this.practiceGhostManager == null) this.practiceGhostManager = new PracticeGhostManager(this);
+                    else this.practiceGhostManager.reload();
+                    if (this.playerPrefsManager == null) this.playerPrefsManager = new es.jaie55.boatracing.util.PlayerPrefsManager(this);
+                    else this.playerPrefsManager.reload();
+                    if (this.purchaseManager == null) this.purchaseManager = new es.jaie55.boatracing.cosmetics.CosmeticPurchaseManager(this);
+                    else this.purchaseManager.reload();
+                    this.vaultEconomy = null;
+                    if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
+                        try {
+                            this.vaultEconomy = new es.jaie55.boatracing.integrations.VaultEconomy(this);
+                        } catch (Throwable vaultError) {
+                            getLogger().warning("Failed to hook into Vault: " + vaultError.getMessage());
+                        }
+                    }
+                    this.cosmeticsCatalog = new es.jaie55.boatracing.cosmetics.CosmeticsCatalog(this);
+                    if (this.titleManager == null) this.titleManager = new es.jaie55.boatracing.cosmetics.TitleManager(this);
+                    if (this.trailManager == null) this.trailManager = new es.jaie55.boatracing.cosmetics.TrailManager(this);
+                    this.trailManager.startOrReload();
+                    if (this.selectionVisualizer == null) this.selectionVisualizer = new es.jaie55.boatracing.track.SelectionVisualizer(this);
+                    this.selectionVisualizer.startOrReload();
+                    reply.sendMessage(Text.colorize(prefix + msg().get("plugin.reloaded")));
+                    if (p != null && p.isOnline()) {
+                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                    }
+                } catch (Throwable reloadError) {
+                    if (!teamManagerSwapped && replacementTeamManager != null) {
+                        try { replacementTeamManager.closeSaver(); } catch (Throwable ignored) { }
+                    }
+                    getLogger().warning("Failed to reload BoatRacing: " + reloadError.getMessage());
+                    reply.sendMessage(Text.colorize(prefix + "Reload failed: " + reloadError.getMessage()));
+                } finally {
+                    setSyncSaves(false);
                 }
-                this.cosmeticsCatalog = new es.jaie55.boatracing.cosmetics.CosmeticsCatalog(this);
-                if (this.titleManager == null) this.titleManager = new es.jaie55.boatracing.cosmetics.TitleManager(this);
-                if (this.trailManager == null) this.trailManager = new es.jaie55.boatracing.cosmetics.TrailManager(this);
-                this.trailManager.startOrReload();
-                if (this.selectionVisualizer == null) this.selectionVisualizer = new es.jaie55.boatracing.track.SelectionVisualizer(this);
-                this.selectionVisualizer.startOrReload();
-                p.sendMessage(Text.colorize(prefix + msg().get("plugin.reloaded")));
-                p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                 return true;
             }
             // /boatracing stats [player]
@@ -2201,6 +2274,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                             return true;
                         }
                         rm.loadSettings();
+                        if (!rm.getTrack().isReady()) {
+                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         int laps = rm.getTotalLaps();
                         boolean ok = rm.openRegistration(laps, null, party);
                         if (!ok) {
@@ -2220,6 +2298,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "join" -> {
+                        if (!sender.hasPermission("boatracing.race.join")) {
+                            sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.join", "label", label))); return true; }
                         String tname = args[2];
                         if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
@@ -2243,11 +2326,17 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (!rm.isRegistering() || rm.isRunning()) {
                             p.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-open")));
                         } else {
+                            stopSpectatingIfNeeded(p);
                             rm.join(p);
                         }
                         return true;
                     }
                     case "leave" -> {
+                        if (!sender.hasPermission("boatracing.race.leave")) {
+                            sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.leave", "label", label))); return true; }
                         String tname = args[2];
                         if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
@@ -2381,6 +2470,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                             return true;
                         }
                         rm.loadSettings();
+                        if (!rm.getTrack().isReady()) {
+                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         java.util.List<org.bukkit.entity.Player> forceParticipants = new java.util.ArrayList<>();
                         java.util.Set<java.util.UUID> forceRegs = new java.util.LinkedHashSet<>(rm.getRegistered());
                         for (java.util.UUID id : forceRegs) {
@@ -2428,6 +2522,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                             return true;
                         }
                         rm.loadSettings();
+                        if (!rm.getTrack().isReady()) {
+                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         // Build participants: strictly registered participants only
                         java.util.List<org.bukkit.entity.Player> participants = new java.util.ArrayList<>();
                         java.util.Set<java.util.UUID> regs = new java.util.LinkedHashSet<>(rm.getRegistered());
@@ -2500,6 +2599,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                             return true;
                         }
                         rm.loadSettings();
+                        stopSpectatingIfNeeded(p);
                         if (!rm.startPractice(p)) {
                             p.sendMessage(Text.colorize(prefix + msg().get("race.no-start-slots")));
                             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
@@ -2566,6 +2666,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (rm.isRunning() || rm.isCountdownActive()) rm.cancelRace();
                         // Reload track config and re-open registration
                         rm.loadSettings();
+                        if (!rm.getTrack().isReady()) {
+                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         int laps = rm.getTotalLaps();
                         if (!rm.openRegistration(laps, null, wasParty)) {
                             p.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
@@ -2588,6 +2693,11 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "status" -> {
+                        if (!sender.hasPermission("boatracing.race.status")) {
+                            sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            return true;
+                        }
                         if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.status", "label", label))); return true; }
                         String tname = args[2];
                         if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
@@ -2648,7 +2758,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 useAllTracks = true;
                                 continue;
                             }
-                            String opt = normalizeTrackKey(raw);
+                            String opt = resolveTrackSessionKey(raw);
                             if (trackExistsForRace(opt)) options.add(opt);
                         }
 
@@ -4194,7 +4304,7 @@ public class BoatRacingPlugin extends JavaPlugin {
         return Collections.emptyList();
     }
 
-    private void sendUpdateStatus(Player p) {
+    private void sendUpdateStatus(CommandSender p) {
         if (updateChecker == null) return;
                         String current = getDescription().getVersion();
         if (!updateChecker.isChecked()) return;
