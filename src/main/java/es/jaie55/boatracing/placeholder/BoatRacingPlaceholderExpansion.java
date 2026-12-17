@@ -15,8 +15,27 @@ import java.util.stream.Collectors;
 public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
     private final BoatRacingPlugin plugin;
     private static final long TRACK_FILE_BEST_CACHE_TTL_MS = 3000L;
-    private final Map<String, CachedTrackBest> trackFileBestCache = new HashMap<>();
-    private final Map<String, CachedTrackTop> trackFileTopCache = new HashMap<>();
+    private static final int TRACK_FILE_CACHE_MAX_ENTRIES = 512;
+    private final Map<String, CachedTrackBest> trackFileBestCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, CachedTrackTop> trackFileTopCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void putTrackBestCache(String key, Optional<Map.Entry<UUID, Long>> value, long now) {
+        if (trackFileBestCache.size() >= TRACK_FILE_CACHE_MAX_ENTRIES && !trackFileBestCache.containsKey(key)) {
+            long cutoff = now - TRACK_FILE_BEST_CACHE_TTL_MS;
+            trackFileBestCache.entrySet().removeIf(e -> e.getValue().loadedAtMs < cutoff);
+            if (trackFileBestCache.size() >= TRACK_FILE_CACHE_MAX_ENTRIES) trackFileBestCache.clear();
+        }
+        trackFileBestCache.put(key, new CachedTrackBest(now, value));
+    }
+
+    private void putTrackTopCache(String key, List<Map.Entry<UUID, Long>> value, long now) {
+        if (trackFileTopCache.size() >= TRACK_FILE_CACHE_MAX_ENTRIES && !trackFileTopCache.containsKey(key)) {
+            long cutoff = now - TRACK_FILE_BEST_CACHE_TTL_MS;
+            trackFileTopCache.entrySet().removeIf(e -> e.getValue().loadedAtMs < cutoff);
+            if (trackFileTopCache.size() >= TRACK_FILE_CACHE_MAX_ENTRIES) trackFileTopCache.clear();
+        }
+        trackFileTopCache.put(key, new CachedTrackTop(now, List.copyOf(value)));
+    }
 
     private static final class CachedTrackBest {
         private final long loadedAtMs;
@@ -750,7 +769,7 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
         if (cached != null && (now - cached.loadedAtMs) <= TRACK_FILE_BEST_CACHE_TTL_MS) return cached.value;
 
         Optional<Map.Entry<UUID, Long>> loaded = loadTrackBestEntryFromFile(requested);
-        trackFileBestCache.put(cacheKey, new CachedTrackBest(now, loaded));
+        putTrackBestCache(cacheKey, loaded, now);
         return loaded;
     }
 
@@ -780,7 +799,7 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
         if (cached != null && (now - cached.loadedAtMs) <= TRACK_FILE_BEST_CACHE_TTL_MS) return cached.value;
 
         Optional<Map.Entry<UUID, Long>> loaded = loadTrackBestEntryFromFile(requested, normalizedLaps);
-        trackFileBestCache.put(cacheKey, new CachedTrackBest(now, loaded));
+        putTrackBestCache(cacheKey, loaded, now);
         return loaded;
     }
 
@@ -824,7 +843,7 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
         }
 
         List<Map.Entry<UUID, Long>> loaded = loadTrackTopEntriesFromFile(requested, 3);
-        trackFileTopCache.put(cacheKey, new CachedTrackTop(now, loaded));
+        putTrackTopCache(cacheKey, loaded, now);
         return loaded.stream().limit(limit).collect(Collectors.toList());
     }
 
@@ -857,7 +876,7 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
         }
 
         List<Map.Entry<UUID, Long>> loaded = loadTrackTopEntriesFromFile(requested, normalizedLaps, 3);
-        trackFileTopCache.put(cacheKey, new CachedTrackTop(now, loaded));
+        putTrackTopCache(cacheKey, loaded, now);
         return loaded.stream().limit(limit).collect(Collectors.toList());
     }
 
@@ -940,12 +959,7 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
 
     private static Integer parsePositiveInt(String raw) {
         if (raw == null || raw.isBlank()) return null;
-        try {
-            int value = Integer.parseInt(raw.trim());
-            return value > 0 ? value : null;
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
+        return es.jaie55.boatracing.util.SafeParse.intInRange(raw, 1, 1000);
     }
 
     private TrackSectionToken parseTrackSectionToken(String raw) {
@@ -982,10 +996,9 @@ public class BoatRacingPlaceholderExpansion extends PlaceholderExpansion {
     }
 
     private String safePlayerName(UUID id) {
-        Player online = Bukkit.getPlayer(id);
-        if (online != null) return online.getName();
-        OfflinePlayer op = Bukkit.getOfflinePlayer(id);
-        return op.getName() != null ? op.getName() : id.toString().substring(0, 8);
+        if (id == null) return "-";
+        String name = es.jaie55.boatracing.util.PlayerNames.safeName(id);
+        return name != null && !name.isBlank() ? name : id.toString().substring(0, 8);
     }
 
     private static String formatMillis(long millis) {

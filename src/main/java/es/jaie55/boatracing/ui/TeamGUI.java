@@ -1120,7 +1120,13 @@ public class TeamGUI implements Listener {
                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                 return java.util.Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(retry));
             }
-            int num = Integer.parseInt(input);
+            Integer parsedNum = es.jaie55.boatracing.util.SafeParse.intInRange(input, 1, 99);
+            if (parsedNum == null) {
+                p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("team.number-out-of-range")));
+                String retry = input.isEmpty() ? BLANK : input;
+                return java.util.Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(retry));
+            }
+            int num = parsedNum;
             team.setRacerNumber(p.getUniqueId(), num); plugin.getTeamManager().save();
             p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("team.number-set", "number", num)));
             p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.9f, 1.5f);
@@ -1234,8 +1240,7 @@ public class TeamGUI implements Listener {
     private String validateNumberFormatRange(String raw) {
         String s = raw == null ? "" : raw.trim();
         if (!s.matches("\\d+")) return "team.invalid-number";
-        int n = Integer.parseInt(s);
-        if (n < 1 || n > 99) return "team.number-out-of-range";
+        if (es.jaie55.boatracing.util.SafeParse.intInRange(s, 1, 99) == null) return "team.number-out-of-range";
         return null;
     }
 }

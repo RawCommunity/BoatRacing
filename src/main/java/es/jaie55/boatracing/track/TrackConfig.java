@@ -470,7 +470,11 @@ public class TrackConfig {
         }
     }
 
-    private double toD(Object o) { return o instanceof Number n ? n.doubleValue() : 0.0; }
+    private double toD(Object o) {
+        if (!(o instanceof Number n)) return 0.0;
+        double value = n.doubleValue();
+        return Double.isFinite(value) ? value : 0.0;
+    }
 
     /** Parses a checkpoint map ({@code type: plane} or legacy AABB keys) into a shape. */
     private CheckpointShape readCheckpointShape(Map<?,?> map) {
@@ -554,14 +558,14 @@ public class TrackConfig {
         if (o instanceof String s) {
             String[] parts = s.split(",");
             if (parts.length >= 3) {
-                try {
-                    return new org.bukkit.util.Vector(
-                            Double.parseDouble(parts[0].trim()),
-                            Double.parseDouble(parts[1].trim()),
-                            Double.parseDouble(parts[2].trim()));
-                } catch (NumberFormatException ignored) {
-                    return null;
-                }
+                Double x = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(
+                        parts[0], -es.jaie55.boatracing.util.SafeParse.MAX_COORD, es.jaie55.boatracing.util.SafeParse.MAX_COORD);
+                Double y = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(
+                        parts[1], -es.jaie55.boatracing.util.SafeParse.MAX_COORD, es.jaie55.boatracing.util.SafeParse.MAX_COORD);
+                Double z = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(
+                        parts[2], -es.jaie55.boatracing.util.SafeParse.MAX_COORD, es.jaie55.boatracing.util.SafeParse.MAX_COORD);
+                if (x == null || y == null || z == null) return null;
+                return new org.bukkit.util.Vector(x, y, z);
             }
         }
         return null;
@@ -570,13 +574,17 @@ public class TrackConfig {
     private Region readRegion(String path) {
         String world = cfg.getString(path + ".world");
         if (world == null) return null;
-        double minX = cfg.getDouble(path + ".minX");
-        double minY = cfg.getDouble(path + ".minY");
-        double minZ = cfg.getDouble(path + ".minZ");
-        double maxX = cfg.getDouble(path + ".maxX");
-        double maxY = cfg.getDouble(path + ".maxY");
-        double maxZ = cfg.getDouble(path + ".maxZ");
+        double minX = finiteOrZero(cfg.getDouble(path + ".minX"));
+        double minY = finiteOrZero(cfg.getDouble(path + ".minY"));
+        double minZ = finiteOrZero(cfg.getDouble(path + ".minZ"));
+        double maxX = finiteOrZero(cfg.getDouble(path + ".maxX"));
+        double maxY = finiteOrZero(cfg.getDouble(path + ".maxY"));
+        double maxZ = finiteOrZero(cfg.getDouble(path + ".maxZ"));
         return new Region(world, new org.bukkit.util.BoundingBox(minX, minY, minZ, maxX, maxY, maxZ));
+    }
+
+    private static double finiteOrZero(double value) {
+        return Double.isFinite(value) ? value : 0.0;
     }
 
     private void writeRegion(String path, Region r) {

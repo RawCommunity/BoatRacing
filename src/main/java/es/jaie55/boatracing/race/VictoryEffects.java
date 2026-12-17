@@ -38,6 +38,11 @@ public final class VictoryEffects {
     public static void play(BoatRacingPlugin plugin, Player player, int position, String trackName, TrackConfig track) {
         if (plugin == null || player == null || !player.isOnline()) return;
         if (!plugin.getConfig().getBoolean("racing.victory-effects.enabled", true)) return;
+        // Master/category/per-track cosmetic switches disable the whole victory effect
+        // (title, fireworks and sound) instead of silently falling back to the default one.
+        if (!plugin.getConfig().getBoolean("cosmetics.enabled", true)) return;
+        if (!plugin.getConfig().getBoolean("cosmetics.effects.enabled", true)) return;
+        if (track != null && !track.getRacingBoolean("cosmetics-enabled", true)) return;
         int topN = Math.max(1, plugin.getConfig().getInt("racing.victory-effects.top-n", 3));
         if (position < 1 || position > topN) return;
 
@@ -76,7 +81,6 @@ public final class VictoryEffects {
         if (!plugin.getConfig().getBoolean("cosmetics.enabled", true)
                 || !plugin.getConfig().getBoolean("cosmetics.victory-sounds.enabled", true)
                 || (track != null && !track.getRacingBoolean("cosmetics-enabled", true))) {
-            if (effect.soundKey() != null) player.playSound(player.getLocation(), effect.soundKey(), 0.9f, 1.2f);
             return;
         }
         String id = plugin.getPlayerPrefsManager() != null

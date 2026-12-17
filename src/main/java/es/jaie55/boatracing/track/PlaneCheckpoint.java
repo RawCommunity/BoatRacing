@@ -58,8 +58,10 @@ public class PlaneCheckpoint implements CheckpointShape {
         this.normal = n;
         this.right = r;
         this.up = u;
-        this.halfWidth = Math.max(0.1, Math.abs(halfWidth));
-        this.halfHeight = Math.max(0.1, Math.abs(halfHeight));
+        double safeWidth = Double.isFinite(halfWidth) ? Math.abs(halfWidth) : 0.1;
+        double safeHeight = Double.isFinite(halfHeight) ? Math.abs(halfHeight) : 0.1;
+        this.halfWidth = Math.max(0.1, Math.min(1024.0, safeWidth));
+        this.halfHeight = Math.max(0.1, Math.min(1024.0, safeHeight));
     }
 
     /**

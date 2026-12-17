@@ -2,7 +2,7 @@ README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 
 ## What to verify for 26.4
 - Build, deploy and docs:
-	- `.\mvnw.cmd clean install` succeeds with all 13 unit tests passing and produces `target\BoatRacing-26.4.jar`.
+	- `.\mvnw.cmd clean install` succeeds with all 17 unit tests passing and produces `target\BoatRacing-26.4.jar`.
 	- `.\mvnw.cmd -q -f party\pom.xml clean package` succeeds and produces `party\target\BoatRacing-PartyExtension-26.4.jar`; `party/` stays untracked in git.
 	- Server boots with both 26.4 jars with no errors/exceptions; log shows `BoatRacing 26.4 enabled` and `Party mode ready: 12 abilities`; SHA-256 of deployed jars matches built jars.
 	- Locale checks report 0 errors across all 27 base bundles; party bundles have 0 missing/extra keys versus `messages_en.yml` (including the 3 newly added keys in all 27 languages).
@@ -86,7 +86,10 @@ README — BoatRacing QA checklist (teams, admin, tracks; two-player tests)
 	- Run `/boatracing reload` and `/boatracing version` from console; force TeamManager/reload failure and verify old teams/manager remain usable and async saves still resume; enforce `boatracing.race.join/leave/status` negative permissions; test NaN/huge numeric inputs.
 	- Test cross-session conflicts: start countdown/registration on track A, try spectating running track B; as spectator try `/race join` or `/race practice` on another track; verify clean exit/rejection.
 	- Test spectator 2-player race with `/race spectate leave`, auto-spectate on finish and spectator disconnect/reconnect.
-	- Finish a race with cosmetics disabled and per-track `cosmetics-enabled: false`; verify no fireworks/sound (known follow-up not yet changed if still occurring).
+	- Finish a race with `cosmetics.enabled: false`, `cosmetics.effects.enabled: false`, `cosmetics.victory-sounds.enabled: false` and per-track `cosmetics-enabled: false`; verify no title/fireworks/sound plays. Verify coloured gate/finish dust wireframes render in colour (DUST/REDSTONE) instead of white END_ROD.
+	- Try huge integers/overflow, negative values, `1e309`, `NaN` and `Infinity` in paste, vote seconds, addstarts, removestart, autotrace delete/resize, addalt/clearalt, removelight, setlaps, setpitstops, setregtime, setpos, team/racer numbers and Anvil fields: all must be rejected with usage/invalid feedback and must not write NaN/Infinity or throw.
+	- Placeholder stress: resolve top/best/track placeholders asynchronously while races finish/update stats and with many unique laps indices; verify no CME/unbounded cache growth, offline players resolve names without Paper profile-conversion errors, and bounded laps/section tokens return `-`/`-1`.
+	- Fresh SQLite start without `plugins/BoatRacing/lib` drivers (or with an invalid/corrupt driver): verify startup is not blocked, YAML fallback is used with a clear warning, drivers download/verify in the background, and after restart (or placing JARs manually) SQLite database storage loads with migrations as configured. With valid pre-existing drivers, verify startup loads SQLite/MySQL immediately with no warning.
 - Still manual/known risk checks (not certified by build/tests):
 	- Run full in-game races with 2+ players covering all abilities, battle mode, boxes, forfeits, restart, recovery and party mode.
 	- Folia: verify scheduler/global tick thread safety of party structures (known residual risk; current deployed server is Paper).

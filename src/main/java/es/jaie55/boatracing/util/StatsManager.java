@@ -111,15 +111,15 @@ public class StatsManager {
         saver.close();
     }
 
-    public int getPlayerWins(UUID playerId) {
+    public synchronized int getPlayerWins(UUID playerId) {
         return playerWins.getOrDefault(playerId, 0);
     }
 
-    public int getTeamWins(UUID teamId) {
+    public synchronized int getTeamWins(UUID teamId) {
         return teamWins.getOrDefault(teamId, 0);
     }
 
-    public Map<Integer, Integer> getPlayerPositions(UUID playerId) {
+    public synchronized Map<Integer, Integer> getPlayerPositions(UUID playerId) {
         if (playerId == null) return Collections.emptyMap();
 
         Map<Integer, Integer> per = playerPositions.get(playerId);
@@ -144,7 +144,7 @@ public class StatsManager {
         return Collections.emptyMap();
     }
 
-    public void recordPlayerPositions(List<UUID> orderedPlayersByFinish) {
+    public synchronized void recordPlayerPositions(List<UUID> orderedPlayersByFinish) {
         if (orderedPlayersByFinish == null || orderedPlayersByFinish.isEmpty()) return;
 
         boolean changed = false;
@@ -161,18 +161,18 @@ public class StatsManager {
         if (changed) save();
     }
 
-    public Long getPlayerBestRace(UUID playerId) {
+    public synchronized Long getPlayerBestRace(UUID playerId) {
         return playerBestRace.get(playerId);
     }
 
-    public Long getPlayerBestRace(UUID playerId, String trackToken) {
+    public synchronized Long getPlayerBestRace(UUID playerId, String trackToken) {
         if (playerId == null || trackToken == null || trackToken.isBlank()) return null;
         Map<UUID, Long> perTrack = playerBestRaceByTrack.get(normalizeTrackToken(trackToken));
         if (perTrack == null) return null;
         return perTrack.get(playerId);
     }
 
-    public Long getPlayerBestRace(UUID playerId, String trackToken, int laps) {
+    public synchronized Long getPlayerBestRace(UUID playerId, String trackToken, int laps) {
         if (playerId == null || trackToken == null || trackToken.isBlank()) return null;
         Map<Integer, Map<UUID, Long>> perTrack = playerBestRaceByTrackLaps.get(normalizeTrackToken(trackToken));
         if (perTrack == null) return null;
@@ -181,18 +181,18 @@ public class StatsManager {
         return perTrackLap.get(playerId);
     }
 
-    public Long getPlayerBestLap(UUID playerId) {
+    public synchronized Long getPlayerBestLap(UUID playerId) {
         return playerBestLap.get(playerId);
     }
 
-    public Long getPlayerBestLap(UUID playerId, String trackToken) {
+    public synchronized Long getPlayerBestLap(UUID playerId, String trackToken) {
         if (playerId == null || trackToken == null || trackToken.isBlank()) return null;
         Map<UUID, Long> perTrack = playerBestLapByTrack.get(normalizeTrackToken(trackToken));
         if (perTrack == null) return null;
         return perTrack.get(playerId);
     }
 
-    public Long getPlayerBestLap(UUID playerId, String trackToken, int laps) {
+    public synchronized Long getPlayerBestLap(UUID playerId, String trackToken, int laps) {
         if (playerId == null || trackToken == null || trackToken.isBlank()) return null;
         Map<Integer, Map<UUID, Long>> perTrack = playerBestLapByTrackLaps.get(normalizeTrackToken(trackToken));
         if (perTrack == null) return null;
@@ -201,19 +201,19 @@ public class StatsManager {
         return perTrackLap.get(playerId);
     }
 
-    public void addPlayerWin(UUID playerId) {
+    public synchronized void addPlayerWin(UUID playerId) {
         if (playerId == null) return;
         playerWins.merge(playerId, 1, Integer::sum);
         save();
     }
 
-    public void addTeamWin(UUID teamId) {
+    public synchronized void addTeamWin(UUID teamId) {
         if (teamId == null) return;
         teamWins.merge(teamId, 1, Integer::sum);
         save();
     }
 
-    public void updatePlayerBestRace(UUID playerId, long millis) {
+    public synchronized void updatePlayerBestRace(UUID playerId, long millis) {
         if (playerId == null || millis < 0) return;
         Long cur = playerBestRace.get(playerId);
         if (cur == null || millis < cur) {
@@ -222,7 +222,7 @@ public class StatsManager {
         }
     }
 
-    public void updatePlayerBestRace(UUID playerId, long millis, String trackToken, int laps) {
+    public synchronized void updatePlayerBestRace(UUID playerId, long millis, String trackToken, int laps) {
         if (playerId == null || millis < 0) return;
 
         boolean changed = false;
@@ -255,7 +255,7 @@ public class StatsManager {
         if (changed) save();
     }
 
-    public void updatePlayerBestLap(UUID playerId, long millis) {
+    public synchronized void updatePlayerBestLap(UUID playerId, long millis) {
         if (playerId == null || millis < 0) return;
         Long cur = playerBestLap.get(playerId);
         if (cur == null || millis < cur) {
@@ -264,7 +264,7 @@ public class StatsManager {
         }
     }
 
-    public void updatePlayerBestLap(UUID playerId, long millis, String trackToken, int laps) {
+    public synchronized void updatePlayerBestLap(UUID playerId, long millis, String trackToken, int laps) {
         if (playerId == null || millis < 0) return;
 
         boolean changed = false;
@@ -297,52 +297,60 @@ public class StatsManager {
         if (changed) save();
     }
 
-    public Optional<Map.Entry<UUID, Integer>> topPlayerByWins() {
-        return playerWins.entrySet().stream().max(Map.Entry.comparingByValue());
+    public synchronized Optional<Map.Entry<UUID, Integer>> topPlayerByWins() {
+        return playerWins.entrySet().stream().max(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Integer>> topTeamByWins() {
-        return teamWins.entrySet().stream().max(Map.Entry.comparingByValue());
+    public synchronized Optional<Map.Entry<UUID, Integer>> topTeamByWins() {
+        return teamWins.entrySet().stream().max(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Long>> topPlayerByBestRace() {
-        return playerBestRace.entrySet().stream().min(Map.Entry.comparingByValue());
+    public synchronized Optional<Map.Entry<UUID, Long>> topPlayerByBestRace() {
+        return playerBestRace.entrySet().stream().min(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Long>> topPlayerByBestRace(String trackToken) {
+    public synchronized Optional<Map.Entry<UUID, Long>> topPlayerByBestRace(String trackToken) {
         if (trackToken == null || trackToken.isBlank()) return Optional.empty();
         Map<UUID, Long> perTrack = playerBestRaceByTrack.get(normalizeTrackToken(trackToken));
         if (perTrack == null || perTrack.isEmpty()) return Optional.empty();
-        return perTrack.entrySet().stream().min(Map.Entry.comparingByValue());
+        return perTrack.entrySet().stream().min(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Long>> topPlayerByBestRace(String trackToken, int laps) {
+    public synchronized Optional<Map.Entry<UUID, Long>> topPlayerByBestRace(String trackToken, int laps) {
         if (trackToken == null || trackToken.isBlank()) return Optional.empty();
         Map<Integer, Map<UUID, Long>> perTrack = playerBestRaceByTrackLaps.get(normalizeTrackToken(trackToken));
         if (perTrack == null || perTrack.isEmpty()) return Optional.empty();
         Map<UUID, Long> perTrackLap = perTrack.get(Math.max(1, laps));
         if (perTrackLap == null || perTrackLap.isEmpty()) return Optional.empty();
-        return perTrackLap.entrySet().stream().min(Map.Entry.comparingByValue());
+        return perTrackLap.entrySet().stream().min(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Long>> topPlayerByBestLap() {
-        return playerBestLap.entrySet().stream().min(Map.Entry.comparingByValue());
+    public synchronized Optional<Map.Entry<UUID, Long>> topPlayerByBestLap() {
+        return playerBestLap.entrySet().stream().min(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Long>> topPlayerByBestLap(String trackToken) {
+    public synchronized Optional<Map.Entry<UUID, Long>> topPlayerByBestLap(String trackToken) {
         if (trackToken == null || trackToken.isBlank()) return Optional.empty();
         Map<UUID, Long> perTrack = playerBestLapByTrack.get(normalizeTrackToken(trackToken));
         if (perTrack == null || perTrack.isEmpty()) return Optional.empty();
-        return perTrack.entrySet().stream().min(Map.Entry.comparingByValue());
+        return perTrack.entrySet().stream().min(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
-    public Optional<Map.Entry<UUID, Long>> topPlayerByBestLap(String trackToken, int laps) {
+    public synchronized Optional<Map.Entry<UUID, Long>> topPlayerByBestLap(String trackToken, int laps) {
         if (trackToken == null || trackToken.isBlank()) return Optional.empty();
         Map<Integer, Map<UUID, Long>> perTrack = playerBestLapByTrackLaps.get(normalizeTrackToken(trackToken));
         if (perTrack == null || perTrack.isEmpty()) return Optional.empty();
         Map<UUID, Long> perTrackLap = perTrack.get(Math.max(1, laps));
         if (perTrackLap == null || perTrackLap.isEmpty()) return Optional.empty();
-        return perTrackLap.entrySet().stream().min(Map.Entry.comparingByValue());
+        return perTrackLap.entrySet().stream().min(Map.Entry.comparingByValue())
+                .map(e -> Map.entry(e.getKey(), e.getValue()));
     }
 
     private void readIntMap(String path, Map<UUID, Integer> out) {

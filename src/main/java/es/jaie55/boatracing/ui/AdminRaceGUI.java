@@ -271,7 +271,9 @@ public class AdminRaceGUI implements Listener {
                     if ("custom".equals(v)) { openAnvilLaps(p, trackKey); return; }
                     try {
                         if (!ensureTrackEditable(p, trackKey, rm)) return;
-                        int n = Math.max(1, Integer.parseInt(v));
+                        Integer parsedN = es.jaie55.boatracing.util.SafeParse.intInRange(v, 1, 1000);
+                        if (parsedN == null) return;
+                        int n = parsedN;
                         rm.setTotalLaps(n);
                         tc.setRacingOverride("laps", n);
                         p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("setup.laps-set", "laps", n, "track_info", trackInfoSuffix(trackKey))));
@@ -284,7 +286,9 @@ public class AdminRaceGUI implements Listener {
                     if ("custom".equals(v)) { openAnvilPitstops(p, trackKey); return; }
                     try {
                         if (!ensureTrackEditable(p, trackKey, rm)) return;
-                        int n = Math.max(0, Integer.parseInt(v));
+                        Integer parsedN = es.jaie55.boatracing.util.SafeParse.intInRange(v, 0, 100);
+                        if (parsedN == null) return;
+                        int n = parsedN;
                         rm.setMandatoryPitstops(n);
                         tc.setRacingOverride("mandatory-pitstops", n);
                         p.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("setup.pitstops-set", "count", n, "track_info", trackInfoSuffix(trackKey))));
@@ -545,8 +549,12 @@ public class AdminRaceGUI implements Listener {
             .onClick((slot, state) -> {
                 if (slot != AnvilGUI.Slot.OUTPUT) return java.util.Collections.emptyList();
                 String input = state.getText() == null ? "" : state.getText().trim();
+                Integer parsedLaps = es.jaie55.boatracing.util.SafeParse.intInRange(input, 1, 1000);
+                if (parsedLaps == null) {
+                    return java.util.Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(input));
+                }
                 try {
-                    int n = Math.max(1, Integer.parseInt(input));
+                    int n = parsedLaps;
                     Player sp = state.getPlayer();
                     RaceManager rm = resolveRaceManager(trackKey);
                     if (rm == null) {
@@ -580,8 +588,12 @@ public class AdminRaceGUI implements Listener {
                 .onClick((slot, state) -> {
                     if (slot != AnvilGUI.Slot.OUTPUT) return java.util.Collections.emptyList();
                     String input = state.getText() == null ? "" : state.getText().trim();
+                    Integer parsedPitstops = es.jaie55.boatracing.util.SafeParse.intInRange(input, 0, 100);
+                    if (parsedPitstops == null) {
+                        return java.util.Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(input));
+                    }
                     try {
-                        int n = Math.max(0, Integer.parseInt(input));
+                        int n = parsedPitstops;
                         Player sp = state.getPlayer();
                         RaceManager rm = resolveRaceManager(trackKey);
                         if (rm == null) {

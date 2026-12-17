@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLConnection;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -18,9 +19,33 @@ import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class DocumentStoreFactory {
     private static boolean jdbcLoaded;
+    private static final AtomicBoolean JDBC_DOWNLOAD_RUNNING = new AtomicBoolean(false);
+
+    private record DriverJar(String fileName, String mavenUrl, String checksumBase64) {
+    }
+
+    private static final DriverJar SQLITE_JDBC = new DriverJar(
+            "sqlite-jdbc-3.46.1.0.jar",
+            "https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.46.1.0/sqlite-jdbc-3.46.1.0.jar",
+            "bcdGTjgDZI0/8YpzWbq2rfB5/NhJWxiZH29e3Lisbjs=");
+    private static final DriverJar SLF4J_API = new DriverJar(
+            "slf4j-api-2.0.16.jar",
+            "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar",
+            "oSV43eG6AL2bgW04iguHmSjQC6s8g8JA9wE79BlsV5o=");
+    private static final DriverJar SLF4J_SIMPLE = new DriverJar(
+            "slf4j-simple-2.0.16.jar",
+            "https://repo1.maven.org/maven2/org/slf4j/slf4j-simple/2.0.16/slf4j-simple-2.0.16.jar",
+            "7/wyAYZYvqCdHgjH0QYMytRsCGlg9YPQfdf/6cEXKkc=");
+    private static final DriverJar MYSQL_JDBC = new DriverJar(
+            "mysql-connector-j-8.4.0.jar",
+            "https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar",
+            "13lih30BB3fP+ZcBXakO5onw9Lt2hINA4UiPK4MzKvU=");
 
     private DocumentStoreFactory() {
     }
@@ -32,8 +57,27 @@ public final class DocumentStoreFactory {
             return new YamlFileDocumentStore(plugin.getDataFolder());
         }
 
+        File libDir = new File(plugin.getDataFolder(), "lib");
+        if (!libDir.exists() && !libDir.mkdirs() && !libDir.isDirectory()) {
+            plugin.getLogger().warning("Could not create JDBC driver directory " + libDir.getAbsolutePath()
+                    + "; using local YAML storage.");
+            return new YamlFileDocumentStore(plugin.getDataFolder());
+        }
+        List<DriverJar> required = requiredJars(mode);
+        List<DriverJar> missing = findMissingJars(libDir, required);
+        if (!missing.isEmpty()) {
+            List<String> names = new ArrayList<>();
+            for (DriverJar jar : missing) names.add(jar.fileName());
+            plugin.getLogger().warning("JDBC driver files are missing or invalid in " + libDir.getAbsolutePath()
+                    + " (" + String.join(", ", names) + "). Downloading them asynchronously; using local YAML "
+                    + "storage for this startup. Restart the server after the download completes to enable "
+                    + mode + " storage (or place the JARs manually in that folder).");
+            scheduleAsyncDownload(plugin, libDir, missing);
+            return new YamlFileDocumentStore(plugin.getDataFolder());
+        }
+
         if (!jdbcLoaded) {
-            loadJdbcDrivers(plugin);
+            loadJdbcDrivers(plugin, libDir);
         }
 
         boolean migrateLegacyYaml = database == null || database.getBoolean("migrate-legacy-yaml", true);
@@ -51,43 +95,46 @@ public final class DocumentStoreFactory {
                     parameters = "useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
                 }
                 String jdbcUrl = "jdbc:mysql://" + host + ":" + port + "/" + databaseName + "?" + parameters;
-                return new JdbcDocumentStore(plugin.getLogger(), jdbcUrl, username, password, tableName, plugin.getDataFolder(), migrateLegacyYaml, JdbcDocumentStore.Dialect.MYSQL);
+                return new JdbcDocumentStore(plugin.getLogger(), jdbcUrl, username, password, tableName,
+                        plugin.getDataFolder(), migrateLegacyYaml, JdbcDocumentStore.Dialect.MYSQL);
             }
 
             File sqliteFile = new File(plugin.getDataFolder(), database != null ? database.getString("sqlite.file", "boatracing.db") : "boatracing.db");
             String jdbcUrl = "jdbc:sqlite:" + sqliteFile.getAbsolutePath().replace('\\', '/');
-            return new JdbcDocumentStore(plugin.getLogger(), jdbcUrl, "", "", tableName, plugin.getDataFolder(), migrateLegacyYaml, JdbcDocumentStore.Dialect.SQLITE);
+            return new JdbcDocumentStore(plugin.getLogger(), jdbcUrl, "", "", tableName,
+                    plugin.getDataFolder(), migrateLegacyYaml, JdbcDocumentStore.Dialect.SQLITE);
         } catch (SQLException e) {
             plugin.getLogger().warning("Database storage unavailable, falling back to local YAML files: " + e.getMessage());
             return new YamlFileDocumentStore(plugin.getDataFolder());
         }
     }
 
-    private static synchronized void loadJdbcDrivers(BoatRacingPlugin plugin) {
+    private static List<DriverJar> requiredJars(String mode) {
+        if ("MYSQL".equalsIgnoreCase(mode)) {
+            return List.of(MYSQL_JDBC, SLF4J_API, SLF4J_SIMPLE);
+        }
+        return List.of(SQLITE_JDBC, SLF4J_API, SLF4J_SIMPLE);
+    }
+
+    private static List<DriverJar> findMissingJars(File libDir, List<DriverJar> required) {
+        List<DriverJar> missing = new ArrayList<>();
+        for (DriverJar jar : required) {
+            File file = new File(libDir, jar.fileName());
+            if (!file.isFile() || !checksumMatches(file, jar.checksumBase64())) {
+                missing.add(jar);
+            }
+        }
+        return missing;
+    }
+
+    private static synchronized void loadJdbcDrivers(BoatRacingPlugin plugin, File libDir) {
         if (jdbcLoaded) return;
         jdbcLoaded = true;
 
-        File libDir = new File(plugin.getDataFolder(), "lib");
-        if (!libDir.exists()) libDir.mkdirs();
-
-        // Ensure required JDBC driver JARs are present; download if missing.
-        // SHA-256 checksums for integrity verification.
-        ensureJdbcJar(plugin, libDir, "sqlite-jdbc-3.46.1.0.jar",
-                "https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.46.1.0/sqlite-jdbc-3.46.1.0.jar",
-                "bcdGTjgDZI0/8YpzWbq2rfB5/NhJWxiZH29e3Lisbjs=");
-        ensureJdbcJar(plugin, libDir, "slf4j-api-2.0.16.jar",
-                "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar",
-                "oSV43eG6AL2bgW04iguHmSjQC6s8g8JA9wE79BlsV5o=");
-        ensureJdbcJar(plugin, libDir, "slf4j-simple-2.0.16.jar",
-                "https://repo1.maven.org/maven2/org/slf4j/slf4j-simple/2.0.16/slf4j-simple-2.0.16.jar",
-                "7/wyAYZYvqCdHgjH0QYMytRsCGlg9YPQfdf/6cEXKkc=");
-        ensureJdbcJar(plugin, libDir, "mysql-connector-j-8.4.0.jar",
-                "https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar",
-                "13lih30BB3fP+ZcBXakO5onw9Lt2hINA4UiPK4MzKvU=");
-
         File[] jars = libDir.listFiles((dir, name) -> name.endsWith(".jar"));
         if (jars == null || jars.length == 0) {
-            plugin.getLogger().warning("No JDBC drivers found in " + libDir.getAbsolutePath() + "; database modes SQLITE/MYSQL will not be available. Set database.mode to YAML or place the driver JARs in the lib folder.");
+            plugin.getLogger().warning("No JDBC drivers found in " + libDir.getAbsolutePath()
+                    + "; database modes SQLITE/MYSQL will not be available. Set database.mode to YAML or place the driver JARs in the lib folder.");
             return;
         }
 
@@ -118,32 +165,65 @@ public final class DocumentStoreFactory {
         }
     }
 
-    private static void ensureJdbcJar(BoatRacingPlugin plugin, File libDir, String fileName, String mavenUrl, String expectedChecksum) {
-        File target = new File(libDir, fileName);
-
-        if (target.exists()) {
-            if (checksumMatches(target, expectedChecksum)) return;
-            plugin.getLogger().warning("JDBC driver " + fileName + " has invalid checksum; re-downloading.");
-            target.delete();
-        }
-
-        plugin.getLogger().info("Downloading JDBC driver: " + fileName + " ...");
+    private static void scheduleAsyncDownload(BoatRacingPlugin plugin, File libDir, List<DriverJar> missing) {
+        if (!JDBC_DOWNLOAD_RUNNING.compareAndSet(false, true)) return;
+        List<DriverJar> snapshot = List.copyOf(missing);
         try {
-            URL url = new URL(mavenUrl);
-            java.net.URLConnection connection = url.openConnection();
+            SchedulerCompat.runAsyncNow(plugin, () -> {
+                try {
+                    if (!libDir.exists()) libDir.mkdirs();
+                    List<String> failed = new ArrayList<>();
+                    for (DriverJar jar : snapshot) {
+                        if (!downloadAndVerify(plugin, libDir, jar)) failed.add(jar.fileName());
+                    }
+                    if (failed.isEmpty()) {
+                        plugin.getLogger().info("JDBC drivers downloaded and verified. Restart the server to enable database storage.");
+                    } else {
+                        plugin.getLogger().warning("Some JDBC drivers could not be downloaded (" + String.join(", ", failed)
+                                + "). Database storage remains unavailable; place the JARs in " + libDir.getAbsolutePath()
+                                + " and restart when convenient.");
+                    }
+                } catch (Throwable throwable) {
+                    plugin.getLogger().warning("Asynchronous JDBC driver download failed: " + throwable.getMessage());
+                } finally {
+                    JDBC_DOWNLOAD_RUNNING.set(false);
+                }
+            });
+        } catch (Throwable throwable) {
+            JDBC_DOWNLOAD_RUNNING.set(false);
+            plugin.getLogger().warning("Could not schedule asynchronous JDBC driver download: " + throwable.getMessage()
+                    + ". Place the driver JARs manually in " + libDir.getAbsolutePath() + " and restart.");
+        }
+    }
+
+    private static boolean downloadAndVerify(BoatRacingPlugin plugin, File libDir, DriverJar jar) {
+        File target = new File(libDir, jar.fileName());
+        Path temp = null;
+        try {
+            plugin.getLogger().info("Downloading JDBC driver asynchronously: " + jar.fileName() + " ...");
+            URL url = new URL(jar.mavenUrl());
+            URLConnection connection = url.openConnection();
             connection.setConnectTimeout(5000);
             connection.setReadTimeout(15000);
+            temp = Files.createTempFile(libDir.toPath(), jar.fileName() + "-", ".tmp");
             try (InputStream in = connection.getInputStream()) {
-                Files.copy(in, target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
             }
-            if (checksumMatches(target, expectedChecksum)) {
-                plugin.getLogger().info("Downloaded and verified JDBC driver: " + fileName);
-            } else {
-                plugin.getLogger().warning("JDBC driver " + fileName + " checksum mismatch after download; driver will not be available.");
-                target.delete();
+            if (!checksumMatches(temp.toFile(), jar.checksumBase64())) {
+                plugin.getLogger().warning("JDBC driver " + jar.fileName() + " checksum mismatch after download; discarding.");
+                return false;
             }
-        } catch (IOException e) {
-            plugin.getLogger().warning("Failed to download JDBC driver " + fileName + ": " + e.getMessage());
+            Files.move(temp, target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            temp = null;
+            plugin.getLogger().info("Downloaded and verified JDBC driver: " + jar.fileName());
+            return true;
+        } catch (IOException exception) {
+            plugin.getLogger().warning("Failed to download JDBC driver " + jar.fileName() + ": " + exception.getMessage());
+            return false;
+        } finally {
+            if (temp != null) {
+                try { Files.deleteIfExists(temp); } catch (IOException ignored) { }
+            }
         }
     }
 

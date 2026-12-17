@@ -45,7 +45,7 @@ public final class OfflinePlayerCache {
         if (online != null) return online;
         String withSpaces = name.replace('_', ' ');
         for (OfflinePlayer player : players()) {
-            String candidate = player.getName();
+            String candidate = PlayerNames.safeName(player);
             if (candidate == null) continue;
             if (candidate.equalsIgnoreCase(name) || candidate.equalsIgnoreCase(withSpaces)) return player;
         }
@@ -61,7 +61,7 @@ public final class OfflinePlayerCache {
             if (name != null && name.toLowerCase(Locale.ROOT).startsWith(lower)) names.add(name);
         }
         for (OfflinePlayer player : players()) {
-            String name = player.getName();
+            String name = PlayerNames.safeName(player);
             if (name != null && name.toLowerCase(Locale.ROOT).startsWith(lower)) names.add(name);
         }
         return new ArrayList<>(names);

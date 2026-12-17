@@ -218,7 +218,7 @@ public class VoteGUI implements Listener {
             case "set-seconds" -> {
                 Long seconds = im.getPersistentDataContainer().get(KEY_SECONDS, PersistentDataType.LONG);
                 if (seconds == null) return;
-                pendingSecondsByPlayer.put(p.getUniqueId(), Math.max(10L, seconds));
+                pendingSecondsByPlayer.put(p.getUniqueId(), es.jaie55.boatracing.util.SafeParse.clampFinite(seconds, 10L, 86_400L, 30L));
                 openAdminSetup(p);
             }
             case "set-seconds-custom" -> openCustomSecondsAnvil(p);
@@ -270,16 +270,15 @@ public class VoteGUI implements Listener {
                 .onClick((slot, state) -> {
                     if (slot != AnvilGUI.Slot.OUTPUT) return java.util.Collections.emptyList();
                     String input = state.getText() == null ? "" : state.getText().trim();
-                    try {
-                        long seconds = Math.max(10L, Long.parseLong(input));
-                        pendingSecondsByPlayer.put(state.getPlayer().getUniqueId(), seconds);
-                        return java.util.Arrays.asList(
-                                AnvilGUI.ResponseAction.close(),
-                                AnvilGUI.ResponseAction.run(() -> openAdminSetup(state.getPlayer()))
-                        );
-                    } catch (NumberFormatException ignored) {
+                    Long seconds = es.jaie55.boatracing.util.SafeParse.longInRange(input, 10L, 86_400L);
+                    if (seconds == null) {
                         return java.util.Arrays.asList(AnvilGUI.ResponseAction.replaceInputText(input));
                     }
+                    pendingSecondsByPlayer.put(state.getPlayer().getUniqueId(), seconds);
+                    return java.util.Arrays.asList(
+                            AnvilGUI.ResponseAction.close(),
+                            AnvilGUI.ResponseAction.run(() -> openAdminSetup(state.getPlayer()))
+                    );
                 })
                 .plugin(plugin)
                 .open(p);

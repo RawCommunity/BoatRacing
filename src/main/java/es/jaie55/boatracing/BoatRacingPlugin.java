@@ -337,25 +337,7 @@ public class BoatRacingPlugin extends JavaPlugin {
     // Avoid OfflinePlayer#getName in tab/lookup paths because it may force playerdata
     // conversion on newer Paper versions and log errors for malformed legacy data.
     private String safeOfflineName(org.bukkit.OfflinePlayer target) {
-        if (target == null) return null;
-        org.bukkit.entity.Player online = target.getPlayer();
-        if (online != null && online.getName() != null && !online.getName().isBlank()) {
-            return online.getName();
-        }
-        try {
-            java.lang.reflect.Method getPlayerProfile = target.getClass().getMethod("getPlayerProfile");
-            Object profile = getPlayerProfile.invoke(target);
-            if (profile != null) {
-                java.lang.reflect.Method getName = profile.getClass().getMethod("getName");
-                Object rawName = getName.invoke(profile);
-                if (rawName instanceof String profileName && !profileName.isBlank()) {
-                    return profileName;
-                }
-            }
-        } catch (Throwable ignored) {
-            // Keep compatibility across API variants without hard dependency on profile APIs.
-        }
-        return null;
+        return es.jaie55.boatracing.util.PlayerNames.safeName(target);
     }
 
     private String displayName(org.bukkit.OfflinePlayer target) {
@@ -830,7 +812,7 @@ public class BoatRacingPlugin extends JavaPlugin {
             return false;
         }
 
-        long safeSeconds = Math.max(10L, seconds);
+        long safeSeconds = es.jaie55.boatracing.util.SafeParse.clampFinite(seconds, 10L, 86_400L, 30L);
         String safeLabel = (label == null || label.isBlank()) ? "boatracing" : label;
 
         closeMapVote(false);
@@ -1646,14 +1628,19 @@ public class BoatRacingPlugin extends JavaPlugin {
         double dy = 0.0;
         double dz = 0.0;
         if (args.length >= 5) {
-            try {
-                dx = Double.parseDouble(args[2]);
-                dy = Double.parseDouble(args[3]);
-                dz = Double.parseDouble(args[4]);
-            } catch (NumberFormatException exception) {
+            Double px = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(
+                    args[2], -es.jaie55.boatracing.util.SafeParse.MAX_COORD, es.jaie55.boatracing.util.SafeParse.MAX_COORD);
+            Double py = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(
+                    args[3], -es.jaie55.boatracing.util.SafeParse.MAX_COORD, es.jaie55.boatracing.util.SafeParse.MAX_COORD);
+            Double pz = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(
+                    args[4], -es.jaie55.boatracing.util.SafeParse.MAX_COORD, es.jaie55.boatracing.util.SafeParse.MAX_COORD);
+            if (px == null || py == null || pz == null) {
                 player.sendMessage(Text.colorize(prefix + msg().get("setup.error.paste", "label", "boatracing")));
                 return;
             }
+            dx = px;
+            dy = py;
+            dz = pz;
         } else if (args.length != 2) {
             player.sendMessage(Text.colorize(prefix + msg().get("setup.error.paste", "label", "boatracing")));
             return;
@@ -2745,7 +2732,12 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (args.length >= 3) {
                             String maybeSeconds = args[args.length - 1];
                             if (maybeSeconds.matches("\\d+")) {
-                                seconds = Math.max(10L, Long.parseLong(maybeSeconds));
+                                Long parsed = es.jaie55.boatracing.util.SafeParse.longInRange(maybeSeconds, 10L, 86_400L);
+                                if (parsed == null) {
+                                    p.sendMessage(Text.colorize(prefix + msg().get("race.usage.voteopen", "label", label)));
+                                    return true;
+                                }
+                                seconds = parsed;
                                 endIndex = args.length - 1;
                             }
                         }
@@ -2998,22 +2990,27 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "addstarts" -> {
-                        int count;
-                        try {
-                            count = args.length >= 3 ? Integer.parseInt(args[2]) : 5;
-                        } catch (NumberFormatException exception) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
-                            return true;
+                        int count = 5;
+                        if (args.length >= 3) {
+                            Integer parsedCount = es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, 50);
+                            if (parsedCount == null) {
+                                p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
+                                return true;
+                            }
+                            count = parsedCount;
                         }
-                        count = Math.max(1, Math.min(50, count));
                         double spacing;
-                        try {
-                            spacing = args.length >= 4 ? Double.parseDouble(args[3])
-                                    : Math.max(0.5, getConfig().getDouble("setup.min-start-spacing", 3.0));
-                        } catch (NumberFormatException exception) {
-                            spacing = Math.max(0.5, getConfig().getDouble("setup.min-start-spacing", 3.0));
+                        if (args.length >= 4) {
+                            Double parsedSpacing = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[3], 0.5, 16.0);
+                            if (parsedSpacing == null) {
+                                p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
+                                return true;
+                            }
+                            spacing = parsedSpacing;
+                        } else {
+                            spacing = es.jaie55.boatracing.util.SafeParse.clampFinite(
+                                    getConfig().getDouble("setup.min-start-spacing", 3.0), 0.5, 16.0, 3.0);
                         }
-                        spacing = Math.max(0.5, Math.min(16.0, spacing));
                         org.bukkit.Location base = p.getLocation().clone();
                         org.bukkit.util.Vector forward = base.getDirection().setY(0);
                         if (forward.lengthSquared() < 0.0001) forward = new org.bukkit.util.Vector(0, 0, 1);
@@ -3038,11 +3035,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "removestart" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Integer parsedStart = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
+                        if (parsedStart == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.removestart", "label", label)));
                             return true;
                         }
-                        int oneBased = Integer.parseInt(args[2]);
+                        int oneBased = parsedStart;
                         int maxStarts = trackConfig.getStarts().size();
                         if (oneBased < 1 || oneBased > maxStarts) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.removestart-invalid", "max", maxStarts)));
@@ -3155,11 +3154,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                                     autoTraceManager.deleteSelected(p);
                                     return true;
                                 }
-                                if (args.length < 4 || !args[3].matches("\\d+")) {
+                                Integer gateIndex = args.length >= 4
+                                        ? es.jaie55.boatracing.util.SafeParse.intInRange(args[3], 1, Integer.MAX_VALUE) : null;
+                                if (gateIndex == null) {
                                     p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.delete-usage", "label", label)));
                                     return true;
                                 }
-                                autoTraceManager.deleteGate(p, Integer.parseInt(args[3]));
+                                autoTraceManager.deleteGate(p, gateIndex);
                             }
                             case "resize" -> {
                                 if (args.length >= 4 && args[3].equalsIgnoreCase("selected")) {
@@ -3167,33 +3168,35 @@ public class BoatRacingPlugin extends JavaPlugin {
                                         p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
                                         return true;
                                     }
-                                    try {
-                                        double width = Double.parseDouble(args[4]);
-                                        double height = Double.parseDouble(args[5]);
-                                        autoTraceManager.resizeSelected(p, width / 2.0, height / 2.0);
-                                    } catch (NumberFormatException ex) {
+                                    Double width = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[4], 0.2, 64.0);
+                                    Double height = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[5], 0.2, 64.0);
+                                    if (width == null || height == null) {
                                         p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
+                                        return true;
                                     }
+                                    autoTraceManager.resizeSelected(p, width / 2.0, height / 2.0);
                                     return true;
                                 }
-                                if (args.length < 6 || !args[3].matches("\\d+")) {
+                                Integer gateIndex = args.length >= 6
+                                        ? es.jaie55.boatracing.util.SafeParse.intInRange(args[3], 1, Integer.MAX_VALUE) : null;
+                                Double width = args.length >= 6
+                                        ? es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[4], 0.2, 64.0) : null;
+                                Double height = args.length >= 6
+                                        ? es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[5], 0.2, 64.0) : null;
+                                if (gateIndex == null || width == null || height == null) {
                                     p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
                                     return true;
                                 }
-                                try {
-                                    double width = Double.parseDouble(args[4]);
-                                    double height = Double.parseDouble(args[5]);
-                                    autoTraceManager.resizeGate(p, Integer.parseInt(args[3]), width / 2.0, height / 2.0);
-                                } catch (NumberFormatException ex) {
-                                    p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
-                                }
+                                autoTraceManager.resizeGate(p, gateIndex, width / 2.0, height / 2.0);
                             }
                             default -> p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.usage", "label", label)));
                         }
                         return true;
                     }
                     case "addalt" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Integer altNumber = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
+                        if (altNumber == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.addalt", "label", label)));
                             return true;
                         }
@@ -3203,7 +3206,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        int altIndex = Integer.parseInt(args[2]) - 1;
+                        int altIndex = altNumber - 1;
                             Region altRegion = new Region(altSel.worldName, altSel.box);
                             pushSetupHistory();
                             if (!trackConfig.addAlternate(altIndex, altRegion)) {
@@ -3216,11 +3219,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "clearalt" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Integer altNumber = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
+                        if (altNumber == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.clearalt", "label", label)));
                             return true;
                         }
-                            int altIndex = Integer.parseInt(args[2]) - 1;
+                            int altIndex = altNumber - 1;
                             pushSetupHistory();
                             if (!trackConfig.clearAlternates(altIndex)) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-none")));
@@ -3247,11 +3252,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "removelight" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Integer lightNumber = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
+                        if (lightNumber == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.removelight", "label", label)));
                             return true;
                         }
-                        int oneBased = Integer.parseInt(args[2]);
+                        int oneBased = lightNumber;
                         int maxLights = trackConfig.getLights().size();
                         if (oneBased < 1 || oneBased > maxLights) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.removelight-invalid", "max", maxLights)));
@@ -3281,11 +3288,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "setlaps" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Integer parsedLaps = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, 1000) : null;
+                        if (parsedLaps == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setlaps", "label", label)));
                             return true;
                         }
-                        int laps = Math.max(1, Integer.parseInt(args[2]));
+                        int laps = parsedLaps;
                         String tlName = trackLibrary != null ? trackLibrary.getCurrent() : null;
                         raceManager.setTotalLaps(laps);
                         trackConfig.setRacingOverride("laps", laps);
@@ -3302,11 +3311,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "setpitstops" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Integer parsedPitstops = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 0, 100) : null;
+                        if (parsedPitstops == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpitstops", "label", label)));
                             return true;
                         }
-                        int req = Math.max(0, Integer.parseInt(args[2]));
+                        int req = parsedPitstops;
                         String tlNamePit = trackLibrary != null ? trackLibrary.getCurrent() : null;
                         if (tlNamePit == null || tlNamePit.isBlank()) {
                             raceManager.setMandatoryPitstops(req);
@@ -3321,11 +3332,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "setregtime" -> {
-                        if (args.length < 3 || !args[2].matches("\\d+")) {
+                        Long parsedSecs = args.length >= 3
+                                ? es.jaie55.boatracing.util.SafeParse.longInRange(args[2], 1L, 86_400L) : null;
+                        if (parsedSecs == null) {
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setregtime", "label", label)));
                             return true;
                         }
-                        long secs = Math.max(1, Long.parseLong(args[2]));
+                        long secs = parsedSecs;
                         trackConfig.setRacingOverride("registration-seconds", secs);
                         raceManager.loadSettings();
                         String tlNameRt = trackLibrary != null ? trackLibrary.getCurrent() : null;
@@ -3401,8 +3414,12 @@ public class BoatRacingPlugin extends JavaPlugin {
                             trackConfig.clearCustomStartSlot(off.getUniqueId());
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-removed", "player", displayName(off))));
                         } else if (slotArg.matches("\\d+")) {
-                            int oneBased = Integer.parseInt(slotArg);
-                            if (oneBased < 1 || oneBased > trackConfig.getStarts().size()) { p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-invalid", "max", trackConfig.getStarts().size()))); return true; }
+                            Integer parsedSlot = es.jaie55.boatracing.util.SafeParse.intInRange(slotArg, 1, Integer.MAX_VALUE);
+                            if (parsedSlot == null || parsedSlot > trackConfig.getStarts().size()) {
+                                p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-invalid", "max", trackConfig.getStarts().size())));
+                                return true;
+                            }
+                            int oneBased = parsedSlot;
                             trackConfig.setCustomStartSlot(off.getUniqueId(), oneBased - 1);
                             p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-set", "player", displayName(off), "slot", oneBased)));
                         } else {
@@ -3731,9 +3748,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                             if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setnumber", "label", label))); return true; }
                             org.bukkit.OfflinePlayer off = resolveOffline(args[3]);
                             if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
-                            int num;
-                            try { num = Integer.parseInt(args[4]); } catch (Exception ex) { p.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-number"))); return true; }
-                            if (num < 1 || num > 99) { p.sendMessage(Text.colorize(prefix + msg().get("admin.number-out-of-range"))); return true; }
+                            Integer parsedNum = es.jaie55.boatracing.util.SafeParse.intInRange(args[4], 1, 99);
+                            if (parsedNum == null) {
+                                p.sendMessage(Text.colorize(prefix + msg().get(args[4].matches("[+-]?\\d+")
+                                        ? "admin.number-out-of-range" : "admin.invalid-number")));
+                                return true;
+                            }
+                            int num = parsedNum;
                             var ot = teamManager.getTeamByMember(off.getUniqueId());
                             if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-no-team"))); return true; }
                             // Optional: global uniqueness check could go here
@@ -3952,9 +3973,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                 boolean allowNumber = getConfig().getBoolean("player-actions.allow-set-number", true);
                 if (!allowNumber) { p.sendMessage(Text.colorize(prefix + msg().get("team.number-restricted"))); return true; }
                 String s = args[2];
-                if (!s.matches("\\d+")) { p.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-number"))); return true; }
-                int n = Integer.parseInt(s);
-                if (n < 1 || n > 99) { p.sendMessage(Text.colorize(prefix + msg().get("admin.number-out-of-range"))); return true; }
+                Integer parsedNumber = es.jaie55.boatracing.util.SafeParse.intInRange(s, 1, 99);
+                if (parsedNumber == null) {
+                    p.sendMessage(Text.colorize(prefix + msg().get(s.matches("[+-]?\\d+")
+                            ? "admin.number-out-of-range" : "admin.invalid-number")));
+                    return true;
+                }
+                int n = parsedNumber;
                 ot.get().setRacerNumber(p.getUniqueId(), n); teamManager.save();
                 p.sendMessage(Text.colorize(prefix + msg().get("team.number-set", "number", String.valueOf(n))));
                 return true;

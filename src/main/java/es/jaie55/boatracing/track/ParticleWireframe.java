@@ -24,10 +24,16 @@ public final class ParticleWireframe {
         player.spawnParticle(particle, x, y, z, 1, 0.0, 0.0, 0.0, 0.0);
     }
 
+    /** Resolves DUST/REDSTONE directly (they require DustOptions and are excluded from resolveOr). */
+    private static Particle resolveDust() {
+        return es.jaie55.boatracing.util.ParticleResolver.resolve("DUST")
+                .or(() -> es.jaie55.boatracing.util.ParticleResolver.resolve("REDSTONE"))
+                .orElse(null);
+    }
+
     /** Coloured point using the dust particle when available, END_ROD otherwise. */
     public static void spawnColoredPoint(Player player, double x, double y, double z, Color color) {
-        Particle dust = es.jaie55.boatracing.util.ParticleResolver.resolveOr("DUST",
-                es.jaie55.boatracing.util.ParticleResolver.resolveOr("REDSTONE", null));
+        Particle dust = resolveDust();
         if (dust != null) {
             try {
                 player.spawnParticle(dust, x, y, z, 1, 0.0, 0.0, 0.0, 0.0, new Particle.DustOptions(color, 1.2f));
@@ -134,9 +140,7 @@ public final class ParticleWireframe {
 
     /** @return the coloured dust particle for this server version (DUST or REDSTONE), or null. */
     public static Particle dustParticle() {
-        Particle dust = es.jaie55.boatracing.util.ParticleResolver.resolveOr("DUST", null);
-        if (dust == null) dust = es.jaie55.boatracing.util.ParticleResolver.resolveOr("REDSTONE", null);
-        return dust;
+        return resolveDust();
     }
 
     /** @return true when the particle is the coloured dust particle (DUST/REDSTONE). */
