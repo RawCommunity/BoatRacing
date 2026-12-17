@@ -1009,13 +1009,40 @@ public class RaceManager {
         return vehicle.getLocation().clone();
     }
 
+    /**
+     * Lowest configured Y of the track (starts, finish and checkpoints). Tracks can legitimately
+     * be built below the normal void-safety threshold (for example y=-60 with threshold -30),
+     * in which case the base void rescue ignores the threshold for that track.
+     */
+    private double trackReferenceMinY() {
+        if (track == null) return Double.NaN;
+        double minY = Double.MAX_VALUE;
+        for (TrackConfig.StartSlot start : track.getStarts()) {
+            if (start != null) minY = Math.min(minY, start.y);
+        }
+        Region finish = track.getFinish();
+        if (finish != null) minY = Math.min(minY, finish.getBox().getMinY());
+        for (CheckpointShape shape : track.getCheckpoints()) {
+            BoundingBox box = shapeBounds(shape);
+            if (box != null) minY = Math.min(minY, box.getMinY());
+        }
+        return minY == Double.MAX_VALUE ? Double.NaN : minY;
+    }
+
     private boolean isSafeRaceRespawn(Location location) {
         if (location == null || location.getWorld() == null) return false;
         if (!Double.isFinite(location.getX()) || !Double.isFinite(location.getY())
                 || !Double.isFinite(location.getZ())) return false;
         if (plugin.getConfig().getBoolean("racing.void-safety.enabled", true)) {
             double threshold = plugin.getConfig().getDouble("racing.void-safety.y", -30.0);
-            if (location.getY() <= threshold + 1.0) return false;
+            double trackMinY = trackReferenceMinY();
+            if (Double.isFinite(trackMinY) && trackMinY <= threshold + 1.0) {
+                // Track is built below the normal void threshold: mirror checkVoidRescue and
+                // only reject locations that fell far below the track itself.
+                if (location.getY() < trackMinY - 16.0) return false;
+            } else if (location.getY() <= threshold + 1.0) {
+                return false;
+            }
         }
         return true;
     }
@@ -1242,7 +1269,7 @@ public class RaceManager {
             if (state != null && !state.finished) {
                 state.forfeited = true;
                 state.finished = true;
-                cleanupRaceVehicleForPlayer(playerId);
+                cleanupRaceVehicleOnQuit(playerId);
                 if (!practiceMode) {
                     broadcast(color(plugin.msg().get("race.dnf", "player", resolveResultName(playerId))));
                 }
@@ -3054,6 +3081,27 @@ public class RaceManager {
         }
         raceVehicleIds.add(vehicleId);
         if (playerId != null) raceVehicleByPlayer.put(playerId, vehicleId);
+    }
+
+    /**
+     * Removes the tracked race boat when a racer disconnects. We deliberately do not call
+     * Player#leaveVehicle here: on Paper 26.x dismounting during PlayerQuitEvent can fire a
+     * PlayerTeleportEvent with a null destination that makes WorldGuard throw a NullPointerException.
+     */
+    private void cleanupRaceVehicleOnQuit(UUID playerId) {
+        if (playerId == null) return;
+        UUID vehicleId = raceVehicleByPlayer.remove(playerId);
+        if (vehicleId == null) return;
+        raceVehicleIds.remove(vehicleId);
+        org.bukkit.entity.Entity trackedVehicle = Bukkit.getEntity(vehicleId);
+        if (trackedVehicle == null || !trackedVehicle.isValid()) return;
+        String type = trackedVehicle.getType().name();
+        if (type.endsWith("BOAT") || type.endsWith("RAFT")) {
+            try {
+                trackedVehicle.remove();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void cleanupRaceVehicleForPlayer(UUID playerId) {
