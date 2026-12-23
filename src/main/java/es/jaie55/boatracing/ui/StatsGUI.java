@@ -62,6 +62,11 @@ public class StatsGUI implements Listener {
             viewer.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("general.no-permission")));
             return;
         }
+        if (!target.getUniqueId().equals(viewer.getUniqueId())
+                && !viewer.hasPermission("boatracing.stats.others")) {
+            viewer.sendMessage(Text.colorize(plugin.pref() + plugin.msg().get("general.no-permission")));
+            return;
+        }
         String normalized = "practice".equalsIgnoreCase(page) ? "practice" : "main";
         pageByPlayer.put(viewer.getUniqueId(), normalized);
         practicePageByPlayer.put(viewer.getUniqueId(), Math.max(0, practicePage));
@@ -89,7 +94,8 @@ public class StatsGUI implements Listener {
 
     private void populateMain(Player viewer, OfflinePlayer target, Inventory inv) {
         UUID id = target.getUniqueId();
-        String name = target.getName() != null ? target.getName() : id.toString();
+        String name = es.jaie55.boatracing.util.PlayerNames.safeName(target);
+        if (name == null || name.isBlank()) name = id.toString();
 
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         ItemMeta headMeta = head.getItemMeta();

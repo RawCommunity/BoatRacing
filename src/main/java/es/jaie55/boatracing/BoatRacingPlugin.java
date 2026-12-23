@@ -233,15 +233,41 @@ public class BoatRacingPlugin extends JavaPlugin {
     }
 
     public boolean canManageRace(Player p, TrackConfig raceTrack) {
-        if (p.hasPermission("boatracing.race.admin") || p.hasPermission("boatracing.setup")) return true;
+        return p != null && canManageRace((CommandSender) p, raceTrack);
+    }
+
+    /** Whether the command sender can manage races on the given track (console needs admin/setup). */
+    public boolean canManageRace(CommandSender sender, TrackConfig raceTrack) {
+        if (sender == null) return false;
+        if (sender.hasPermission("boatracing.race.admin") || sender.hasPermission("boatracing.setup")) return true;
+        if (!(sender instanceof Player)) return false;
         boolean global = getConfig().getBoolean("player-actions.allow-player-race-start", false);
         return raceTrack != null && raceTrack.getRacingBoolean("allow-player-start", global);
     }
 
     private boolean canOpenMapVote(Player p) {
-        return p.hasPermission("boatracing.race.voteopen")
-                || p.hasPermission("boatracing.race.admin")
-                || p.hasPermission("boatracing.setup");
+        return p != null && canOpenMapVote((CommandSender) p);
+    }
+
+    private boolean canOpenMapVote(CommandSender sender) {
+        return sender != null && (sender.hasPermission("boatracing.race.voteopen")
+                || sender.hasPermission("boatracing.race.admin")
+                || sender.hasPermission("boatracing.setup"));
+    }
+
+    private static void playCommandSound(Player p, org.bukkit.Sound sound, float volume, float pitch) {
+        if (p == null || !p.isOnline()) return;
+        try {
+            p.playSound(p.getLocation(), sound, volume, pitch);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Rejects a player-only subcommand from console without a targeted player. */
+    private boolean requireCommandPlayer(CommandSender sender, Player p) {
+        if (p != null) return true;
+        sender.sendMessage(Text.colorize(prefix + msg().get("general.players-only")));
+        return false;
     }
 
     private String localizeTrackRequirement(String requirementKey) {
@@ -801,6 +827,11 @@ public class BoatRacingPlugin extends JavaPlugin {
     }
 
     public boolean startMapVote(Player initiator, java.util.Collection<String> requestedOptions, long seconds, String label) {
+        return startMapVote((CommandSender) initiator, requestedOptions, seconds, label);
+    }
+
+    public boolean startMapVote(CommandSender initiator, java.util.Collection<String> requestedOptions, long seconds, String label) {
+        if (initiator == null) initiator = Bukkit.getConsoleSender();
         java.util.LinkedHashSet<String> options = new java.util.LinkedHashSet<>();
         for (String raw : requestedOptions) {
             String opt = resolveTrackSessionKey(raw);
@@ -864,6 +895,11 @@ public class BoatRacingPlugin extends JavaPlugin {
     }
 
     public boolean closeMapVoteFromAdmin(Player player) {
+        return closeMapVoteFromAdmin((CommandSender) player);
+    }
+
+    public boolean closeMapVoteFromAdmin(CommandSender player) {
+        if (player == null) return false;
         if (!mapVoteOpen) {
             player.sendMessage(Text.colorize(prefix + msg().get("race.vote.no-active")));
             return false;
@@ -873,6 +909,11 @@ public class BoatRacingPlugin extends JavaPlugin {
     }
 
     public void sendMapVoteStatus(Player player) {
+        sendMapVoteStatus((CommandSender) player);
+    }
+
+    public void sendMapVoteStatus(CommandSender player) {
+        if (player == null) return;
         if (!mapVoteOpen) {
             player.sendMessage(Text.colorize(prefix + msg().get("race.vote.no-active")));
             return;
@@ -1030,7 +1071,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                 if (!vehicleType.endsWith("BOAT") && !vehicleType.endsWith("RAFT")) return;
 
                 e.setCancelled(true);
-                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.9f);
+                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.9f);
             }
 
             // Race boats must never be broken by thrown items, arrows or other projectiles
@@ -1041,7 +1082,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                 if (!(e.getEntered() instanceof Player p)) return;
                 if (!shouldBlockBoatMount(p, e.getVehicle())) return;
                 e.setCancelled(true);
-                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.9f);
+                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.9f);
             }
 
             @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
@@ -1967,10 +2008,13 @@ public class BoatRacingPlugin extends JavaPlugin {
         boolean consoleExtensionCommand = !(sender instanceof Player) && args.length >= 1
                 && extensionManager != null && extensionManager.isConsoleAllowed(args[0]);
 
-        // Allow console for diagnostic commands that answer to the sender directly.
+        // Allow console for diagnostic, stats and track/team admin commands that answer to the
+        // sender directly. Player-only subcommands still require a player or -p:<player>.
         boolean consoleFriendly = !(sender instanceof Player) && args.length >= 1
                 && (args[0].equalsIgnoreCase("debug") || args[0].equalsIgnoreCase("extensions")
-                    || args[0].equalsIgnoreCase("version") || args[0].equalsIgnoreCase("reload"));
+                    || args[0].equalsIgnoreCase("version") || args[0].equalsIgnoreCase("reload")
+                    || args[0].equalsIgnoreCase("race") || args[0].equalsIgnoreCase("admin")
+                    || args[0].equalsIgnoreCase("stats"));
 
         // Allow other senders if there's a targeted player.
         if (other==null && !(sender instanceof Player) && !consoleCosmeticsAdmin && !consoleExtensionCommand
@@ -2003,7 +2047,7 @@ public class BoatRacingPlugin extends JavaPlugin {
             if (args[0].equalsIgnoreCase("version")) {
                 if (!sender.hasPermission("boatracing.version")) {
                     sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                    if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
                 String current = getDescription().getVersion();
@@ -2040,7 +2084,7 @@ public class BoatRacingPlugin extends JavaPlugin {
             if (args[0].equalsIgnoreCase("reload")) {
                 if (!sender.hasPermission("boatracing.reload")) {
                     sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                    if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
                 TeamManager replacementTeamManager = null;
@@ -2104,7 +2148,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                     this.selectionVisualizer.startOrReload();
                     reply.sendMessage(Text.colorize(prefix + msg().get("plugin.reloaded")));
                     if (p != null && p.isOnline()) {
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                     }
                 } catch (Throwable reloadError) {
                     if (!teamManagerSwapped && replacementTeamManager != null) {
@@ -2121,20 +2165,24 @@ public class BoatRacingPlugin extends JavaPlugin {
             if (args[0].equalsIgnoreCase("stats")) {
                 if (!sender.hasPermission("boatracing.stats")) {
                     sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                    if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
-                if (args.length > 2) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("stats.usage", "label", label)));
+                if (p == null && args.length < 2) {
+                    reply.sendMessage(Text.colorize(prefix + msg().get("stats.usage", "label", label)));
+                    return true;
+                }
+                if (args.length > 2 || (p == null && args.length < 2)) {
+                    reply.sendMessage(Text.colorize(prefix + msg().get("stats.usage", "label", label)));
                     return true;
                 }
 
                 if (args.length == 2 && !sender.hasPermission("boatracing.stats.others")) {
-                    boolean selfAlias = (p.getName() != null && args[1].equalsIgnoreCase(p.getName()))
-                            || args[1].equalsIgnoreCase(p.getUniqueId().toString());
+                    boolean selfAlias = p != null && ((p.getName() != null && args[1].equalsIgnoreCase(p.getName()))
+                            || args[1].equalsIgnoreCase(p.getUniqueId().toString()));
                     if (!selfAlias) {
                         sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                        if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                         return true;
                     }
                 }
@@ -2144,9 +2192,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                     target = resolveOffline(args[1]);
                     if (target == null || target.getUniqueId() == null) {
                         sender.sendMessage(Text.colorize(prefix + msg().get("stats.player-not-found", "player", args[1])));
-                        if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                         return true;
                     }
+                }
+                if (target == null) {
+                    reply.sendMessage(Text.colorize(prefix + msg().get("stats.usage", "label", label)));
+                    return true;
                 }
 
                 if (sender instanceof org.bukkit.entity.Player statsViewer) {
@@ -2155,7 +2207,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                 } else {
                     sendStatsReport(sender, target);
                 }
-                p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
+                playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
                 return true;
             }
             // /boatracing cosmetics [density|unlock|revoke|unlocks]
@@ -2181,7 +2233,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                 }
                 if (!basePermission) {
                     sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                    if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
                 if (args.length >= 2) {
@@ -2203,13 +2255,13 @@ public class BoatRacingPlugin extends JavaPlugin {
             // /boatracing race
             if (args[0].equalsIgnoreCase("race")) {
                 if (args.length == 1 || args[1].equalsIgnoreCase("help")) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("race.help.header")));
-                    p.sendMessage(Text.colorize(msg().get("race.help.join", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("race.help.leave", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("race.help.status", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("race.help.vote", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("race.help.voteui", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("race.help.votestatus", "label", label)));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("race.help.header")));
+                    reply.sendMessage(Text.colorize(msg().get("race.help.join", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("race.help.leave", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("race.help.status", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("race.help.vote", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("race.help.voteui", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("race.help.votestatus", "label", label)));
                     if (sender.hasPermission("boatracing.race.spectate")) {
                         sender.sendMessage(Text.colorize(msg().get("race.help.spectate", "label", label)));
                     }
@@ -2223,7 +2275,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                             || getConfig().getBoolean("player-actions.allow-player-race-start", false)) {
                         sender.sendMessage(Text.colorize(msg().get("race.help.admin", "label", label)));
                     }
-                    if (canOpenMapVote(p)) {
+                    if (canOpenMapVote(sender)) {
                         sender.sendMessage(Text.colorize(msg().get("race.help.voteopen", "label", label)));
                     }
                     if (sender.hasPermission("boatracing.race.admin") || sender.hasPermission("boatracing.setup")) {
@@ -2233,43 +2285,43 @@ public class BoatRacingPlugin extends JavaPlugin {
                 }
                 switch (args[1].toLowerCase()) {
                     case "open" -> {
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.open", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.open", "label", label))); return true; }
                         String tname = args[2];
                         boolean party = false;
                         if (args.length >= 4) {
                             if (args[3].equalsIgnoreCase("party")) party = true;
                             else if (!args[3].equalsIgnoreCase("normal")) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.usage.open", "label", label)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.open", "label", label)));
                                 return true;
                             }
                         }
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
-                        if (!canManageRace(p, rm.getTrack())) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (!canManageRace(sender, rm.getTrack())) {
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (rm.isRunning() || rm.isRegistering() || rm.isCountdownActive()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
                             return true;
                         }
                         rm.loadSettings();
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         int laps = rm.getTotalLaps();
                         boolean ok = rm.openRegistration(laps, null, party);
                         if (!ok) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
                         } else {
                             if (party) {
                                 java.util.Set<Player> notify = new java.util.LinkedHashSet<>(rm.apiAudience());
@@ -2285,33 +2337,34 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "join" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (!sender.hasPermission("boatracing.race.join")) {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.join", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.join", "label", label))); return true; }
                         String tname = args[2];
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
                             return true;
                         }
                         // Must be in a team
                         if (teamManager.getTeamByMember(p.getUniqueId()).isEmpty()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.must-be-in-team")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.must-be-in-team")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (isPlayerBusyInAnyOtherRace(p.getUniqueId(), rm)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-in-other-race")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-in-other-race")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (!rm.isRegistering() || rm.isRunning()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-open")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-open")));
                         } else {
                             stopSpectatingIfNeeded(p);
                             rm.join(p);
@@ -2319,30 +2372,32 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "leave" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (!sender.hasPermission("boatracing.race.leave")) {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.leave", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.leave", "label", label))); return true; }
                         String tname = args[2];
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
                         boolean removed = rm.leave(p);
                         if (!removed) {
                             if (!rm.isRegistering()) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-open")));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-open")));
                             } else {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-registered")));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-registered")));
                             }
                         }
                         return true;
                     }
                     case "forfeit" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (!sender.hasPermission("boatracing.race.forfeit")) {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         RaceManager rm = getRaceManagerForPlayer(p.getUniqueId());
@@ -2350,31 +2405,32 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (rm != null && rm.isRunning()) {
                             rm.forfeit(p);
                         } else {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-registered")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.not-registered")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                         }
                         return true;
                     }
                     case "back" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (!sender.hasPermission("boatracing.race.back")) {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         for (RaceManager rm : getAllRaceManagers()) {
                             if (rm.isRegistering() && rm.getRegistered().contains(p.getUniqueId())) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-registered", "label", label)));
-                                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-registered", "label", label)));
+                                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                                 return true;
                             }
                             if (rm.isRunning() && rm.getParticipants().contains(p.getUniqueId())) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-racing")));
-                                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-racing")));
+                                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                                 return true;
                             }
                             if (rm.isCountdownActive() && rm.isCountdownLocked(p.getUniqueId())) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-racing")));
-                                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.registration.back-while-racing")));
+                                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                                 return true;
                             }
                         }
@@ -2383,7 +2439,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         for (RaceManager rm : getAllRaceManagers()) {
                             RaceManager.BackResult result = rm.returnToSavedLocation(p);
                             if (result == RaceManager.BackResult.SUCCESS) {
-                                p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
+                                playCommandSound(p, org.bukkit.Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.1f);
                                 return true;
                             }
                             if (result == RaceManager.BackResult.EXPIRED) bestResult = RaceManager.BackResult.EXPIRED;
@@ -2392,14 +2448,15 @@ public class BoatRacingPlugin extends JavaPlugin {
                         String key = bestResult == RaceManager.BackResult.EXPIRED
                                 ? "race.registration.lobby-back-expired"
                                 : "race.registration.lobby-no-previous";
-                        p.sendMessage(Text.colorize(prefix + msg().get(key)));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get(key)));
+                        playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                         return true;
                     }
                     case "spectate" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (!sender.hasPermission("boatracing.race.spectate")) {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         String spectateArg = args.length >= 3 ? args[2].toLowerCase() : null;
@@ -2408,13 +2465,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                             for (RaceManager rm : getAllRaceManagers()) {
                                 if (rm.isSpectating(p)) { rm.stopSpectating(p, true); stopped = true; break; }
                             }
-                            if (!stopped) p.sendMessage(Text.colorize(prefix + msg().get("race.spectate.not-spectating")));
+                            if (!stopped) reply.sendMessage(Text.colorize(prefix + msg().get("race.spectate.not-spectating")));
                             return true;
                         }
                         for (RaceManager rm : getAllRaceManagers()) {
                             if (rm.isParticipant(p.getUniqueId()) && rm.isRunning() && !rm.isLiveFinished(p.getUniqueId())) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.spectate.while-racing")));
-                                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.spectate.while-racing")));
+                                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                                 return true;
                             }
                         }
@@ -2422,8 +2479,8 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (args.length >= 3) {
                             spectateTarget = getRaceManagerByTrack(args[2]);
                             if (spectateTarget == null) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", args[2])));
-                                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", args[2])));
+                                playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                                 return true;
                             }
                         } else {
@@ -2436,30 +2493,30 @@ public class BoatRacingPlugin extends JavaPlugin {
                             }
                         }
                         if (spectateTarget == null || !spectateTarget.isRunning() || !spectateTarget.spectate(p)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.spectate.unavailable")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.spectate.unavailable")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                         }
                         return true;
                     }
                     case "force" -> {
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.force", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.force", "label", label))); return true; }
                         String tname = args[2];
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
-                        if (!canManageRace(p, rm.getTrack())) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (!canManageRace(sender, rm.getTrack())) {
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (rm.isRunning() || rm.isCountdownActive()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                             return true;
                         }
                         rm.loadSettings();
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         java.util.List<org.bukkit.entity.Player> forceParticipants = new java.util.ArrayList<>();
@@ -2469,49 +2526,49 @@ public class BoatRacingPlugin extends JavaPlugin {
                             if (rp != null && rp.isOnline()) forceParticipants.add(rp);
                         }
                         if (forceParticipants.isEmpty()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.no-participants", "label", label)));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.no-participants", "label", label)));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         int forceMinPlayers = rm.getMinPlayersToStart();
                         if (forceParticipants.size() < forceMinPlayers) {
-                            p.sendMessage(Text.colorize(prefix + msg().get(
+                            reply.sendMessage(Text.colorize(prefix + msg().get(
                                     "race.not-enough-players",
                                     "min", String.valueOf(forceMinPlayers),
                                     "current", String.valueOf(forceParticipants.size())
                             )));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (!rm.forceStart()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                         }
                         return true;
                     }
                     case "start" -> {
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.start", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.start", "label", label))); return true; }
                         String tname = args[2];
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
-                        if (!canManageRace(p, rm.getTrack())) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (!canManageRace(sender, rm.getTrack())) {
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (rm.isRunning() || rm.isCountdownActive()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                             return true;
                         }
                         rm.loadSettings();
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         // Build participants: strictly registered participants only
@@ -2522,12 +2579,12 @@ public class BoatRacingPlugin extends JavaPlugin {
                             if (rp != null && rp.isOnline()) participants.add(rp);
                         }
                         if (participants.isEmpty()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.no-participants", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.no-participants", "label", label)));
                             return true;
                         }
                         int minPlayers = rm.getMinPlayersToStart();
                         if (participants.size() < minPlayers) {
-                            p.sendMessage(Text.colorize(prefix + msg().get(
+                            reply.sendMessage(Text.colorize(prefix + msg().get(
                                     "race.not-enough-players",
                                     "min", String.valueOf(minPlayers),
                                     "current", String.valueOf(participants.size())
@@ -2535,73 +2592,74 @@ public class BoatRacingPlugin extends JavaPlugin {
                             return true;
                         }
                         if (!rm.forceStart()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                         }
                         return true;
                     }
                     case "practice" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         // One permission gates both starting and leaving practice.
                         if (!canUsePracticeCommand(p)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.practice", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.practice", "label", label))); return true; }
 
                         boolean leavePractice = args[2].equalsIgnoreCase("leave") || args[2].equalsIgnoreCase("exit");
                         String tname = leavePractice
                                 ? (args.length >= 4 ? args[3] : "")
                                 : args[2];
                         if (tname.isBlank()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get(
+                            reply.sendMessage(Text.colorize(prefix + msg().get(
                                     leavePractice ? "race.usage.practice-leave" : "race.usage.practice",
                                     "label", label)));
                             return true;
                         }
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
                         if (leavePractice) {
                             if (!rm.leavePractice(p)) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.practice.not-found", "track", tname)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.practice.not-found", "track", tname)));
                             }
                             return true;
                         }
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (rm.isRunning() || rm.isCountdownActive()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                             return true;
                         }
                         if (rm.isRegistering()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
                             return true;
                         }
                         if (isPlayerBusyInAnyOtherRace(p.getUniqueId(), rm)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-in-other-race")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-in-other-race")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         rm.loadSettings();
                         stopSpectatingIfNeeded(p);
                         if (!rm.startPractice(p)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.no-start-slots")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.no-start-slots")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                         }
                         return true;
                     }
                     case "stop" -> {
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.stop", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.stop", "label", label))); return true; }
                         String tname = args[2];
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
-                        if (!canManageRace(p, rm.getTrack())) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (!canManageRace(sender, rm.getTrack())) {
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         boolean any = false;
@@ -2612,7 +2670,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                             any |= rm.cancelRace();
                         }
                         if (!any) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.nothing-to-stop")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.nothing-to-stop")));
                         }
                         return true;
                     }
@@ -2620,23 +2678,27 @@ public class BoatRacingPlugin extends JavaPlugin {
                         // Auto-detect track if player is in an active race
                         String tname;
                         if (args.length < 3) {
+                            if (p == null) {
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.restart", "label", label)));
+                                return true;
+                            }
                             RaceManager activeRm = getRaceManagerForPlayer(p.getUniqueId());
                             if (activeRm != null && (activeRm.isRunning() || activeRm.isRegistering()
                                     || activeRm.isCountdownActive())) {
                                 tname = activeRm.getTrackName();
                             } else {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.usage.restart", "label", label)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.restart", "label", label)));
                                 return true;
                             }
                         } else {
                             tname = args[2];
                         }
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
-                        if (!canManageRace(p, rm.getTrack())) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (!canManageRace(sender, rm.getTrack())) {
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         // Save current participants and mode before stopping
@@ -2654,13 +2716,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                         // Reload track config and re-open registration
                         rm.loadSettings();
                         if (!rm.getTrack().isReady()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-ready", "requirements", formatTrackRequirements(rm.getTrack().missingRequirements()))));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         int laps = rm.getTotalLaps();
                         if (!rm.openRegistration(laps, null, wasParty)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.cannot-open-registration")));
                             return true;
                         }
                         // Re-register all previous participants
@@ -2673,23 +2735,23 @@ public class BoatRacingPlugin extends JavaPlugin {
                         }
                         // Force-start the race
                         if (!rm.forceStart()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("race.restarted", "track", tname, "count", String.valueOf(rejoined))));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("race.restarted", "track", tname, "count", String.valueOf(rejoined))));
                         return true;
                     }
                     case "status" -> {
                         if (!sender.hasPermission("boatracing.race.status")) {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("race.usage.status", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.status", "label", label))); return true; }
                         String tname = args[2];
-                        if (!trackExistsForRace(tname)) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
+                        if (!trackExistsForRace(tname)) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-not-found", "track", tname))); return true; }
                         RaceManager rm = getOrCreateRaceSession(tname);
-                        if (rm == null) { p.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
+                        if (rm == null) { reply.sendMessage(Text.colorize(prefix + msg().get("race.track-load-failed", "track", tname))); return true; }
                         TrackConfig raceTrack = rm.getTrack();
                         String cur = rm.getTrackName();
                         boolean running = rm.isRunning();
@@ -2705,26 +2767,26 @@ public class BoatRacingPlugin extends JavaPlugin {
                         boolean ready = raceTrack.isReady();
                         java.util.List<String> missing = ready ? java.util.Collections.emptyList() : raceTrack.missingRequirements();
 
-                        p.sendMessage(Text.colorize(prefix + msg().get("race.status.header")));
-                        p.sendMessage(Text.colorize(msg().get("race.status.track", "track", cur)));
-                        p.sendMessage(Text.colorize(running ? msg().get("race.status.running", "count", participants) : msg().get("race.status.not-running")));
-                        p.sendMessage(Text.colorize(registering ? msg().get("race.status.registration-open", "count", regs) : msg().get("race.status.registration-closed")));
-                        p.sendMessage(Text.colorize(msg().get("race.status.laps", "count", laps)));
-                        p.sendMessage(Text.colorize(msg().get("race.status.party", "state", msg().get(rm.isPartyMode() ? "setup.status-yes" : "setup.status-no"))));
-                        p.sendMessage(Text.colorize(msg().get("race.status.starts-lights", "starts", starts, "lights", lights, "finish", msg().get(hasFinish ? "general.yes" : "general.no"), "pit", msg().get(hasPit ? "general.yes" : "general.no"))));
-                        p.sendMessage(Text.colorize(msg().get("race.status.checkpoints", "count", cps)));
-                        p.sendMessage(Text.colorize(msg().get("race.status.mandatory-pitstops", "count", rm.getMandatoryPitstops())));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("race.status.header")));
+                        reply.sendMessage(Text.colorize(msg().get("race.status.track", "track", cur)));
+                        reply.sendMessage(Text.colorize(running ? msg().get("race.status.running", "count", participants) : msg().get("race.status.not-running")));
+                        reply.sendMessage(Text.colorize(registering ? msg().get("race.status.registration-open", "count", regs) : msg().get("race.status.registration-closed")));
+                        reply.sendMessage(Text.colorize(msg().get("race.status.laps", "count", laps)));
+                        reply.sendMessage(Text.colorize(msg().get("race.status.party", "state", msg().get(rm.isPartyMode() ? "setup.status-yes" : "setup.status-no"))));
+                        reply.sendMessage(Text.colorize(msg().get("race.status.starts-lights", "starts", starts, "lights", lights, "finish", msg().get(hasFinish ? "general.yes" : "general.no"), "pit", msg().get(hasPit ? "general.yes" : "general.no"))));
+                        reply.sendMessage(Text.colorize(msg().get("race.status.checkpoints", "count", cps)));
+                        reply.sendMessage(Text.colorize(msg().get("race.status.mandatory-pitstops", "count", rm.getMandatoryPitstops())));
                         if (ready) {
-                            p.sendMessage(Text.colorize(msg().get("race.status.track-ready")));
+                            reply.sendMessage(Text.colorize(msg().get("race.status.track-ready")));
                         } else {
-                            p.sendMessage(Text.colorize(msg().get("race.track-not-ready", "requirements", formatTrackRequirements(missing))));
+                            reply.sendMessage(Text.colorize(msg().get("race.track-not-ready", "requirements", formatTrackRequirements(missing))));
                         }
                         return true;
                     }
                     case "voteopen" -> {
-                        if (!canOpenMapVote(p)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                        if (!canOpenMapVote(sender)) {
+                            reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         int endIndex = args.length;
@@ -2734,7 +2796,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                             if (maybeSeconds.matches("\\d+")) {
                                 Long parsed = es.jaie55.boatracing.util.SafeParse.longInRange(maybeSeconds, 10L, 86_400L);
                                 if (parsed == null) {
-                                    p.sendMessage(Text.colorize(prefix + msg().get("race.usage.voteopen", "label", label)));
+                                    reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.voteopen", "label", label)));
                                     return true;
                                 }
                                 seconds = parsed;
@@ -2761,19 +2823,20 @@ public class BoatRacingPlugin extends JavaPlugin {
                             }
                         }
 
-                        startMapVote(p, options, seconds, label);
+                        startMapVote(sender, options, seconds, label);
                         return true;
                     }
                     case "vote" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (args.length < 3) {
                             if (!isMapVoteOpen()) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.vote.no-active")));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.vote.no-active")));
                                 return true;
                             }
                             if (voteGUI != null) {
                                 voteGUI.openPlayerVote(p);
                             } else {
-                                p.sendMessage(Text.colorize(prefix + msg().get("race.usage.vote", "label", label)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.vote", "label", label)));
                             }
                             return true;
                         }
@@ -2781,7 +2844,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         return true;
                     }
                     case "votestatus" -> {
-                        sendMapVoteStatus(p);
+                        sendMapVoteStatus(sender);
                         return true;
                     }
                     case "voteclose" -> {
@@ -2789,70 +2852,71 @@ public class BoatRacingPlugin extends JavaPlugin {
                             sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                             return true;
                         }
-                        closeMapVoteFromAdmin(p);
+                        closeMapVoteFromAdmin(sender);
                         return true;
                     }
                     case "voteui" -> {
+                        if (!requireCommandPlayer(sender, p)) return true;
                         if (!isMapVoteOpen()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.vote.no-active")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.vote.no-active")));
                             return true;
                         }
                         if (voteGUI != null) voteGUI.openPlayerVote(p);
                         return true;
                     }
-                    default -> { p.sendMessage(Text.colorize(prefix + msg().get("race.unknown-subcommand", "label", label))); return true; }
+                    default -> { reply.sendMessage(Text.colorize(prefix + msg().get("race.unknown-subcommand", "label", label))); return true; }
                 }
             }
             // /boatracing setup
             if (args[0].equalsIgnoreCase("setup")) {
                 if (!sender.hasPermission("boatracing.setup")) {
                     sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                    if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
                 if (args.length == 1 || args[1].equalsIgnoreCase("help")) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.main")));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-select", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-saveas", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addstart", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addstarts", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearstarts", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-removestart", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setfinish", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearfinish", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setpit", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearpit", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addcheckpoint", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addalt", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearalt", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addlight", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-removelight", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearlights", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setlaps", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setpitstops", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setcosmetics", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setlobby", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setpos", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearpos", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearcheckpoints", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-show", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-undo", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-redo", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-copy", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-paste", "label", label)));
-        p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-validate", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-selinfo", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-wand", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-gates", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-undo", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-redo", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-copy", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-paste", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-autotrace", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("setup.usage.cmd-wizard", "label", label)));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("setup.usage.main")));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-select", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-saveas", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addstart", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addstarts", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearstarts", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-removestart", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setfinish", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearfinish", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setpit", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearpit", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addcheckpoint", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addalt", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearalt", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-addlight", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-removelight", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearlights", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setlaps", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setpitstops", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setcosmetics", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setlobby", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-setpos", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearpos", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-clearcheckpoints", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-show", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-undo", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-redo", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-copy", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-paste", "label", label)));
+        reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-validate", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-selinfo", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-wand", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-gates", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-undo", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-redo", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-copy", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-paste", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-autotrace", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("setup.usage.cmd-wizard", "label", label)));
                     if (extensionManager != null) {
                         for (String line : extensionManager.setupCommandHelp(sender, label)) {
-                            p.sendMessage(Text.colorize(line));
+                            reply.sendMessage(Text.colorize(line));
                         }
                     }
                     return true;
@@ -2861,8 +2925,8 @@ public class BoatRacingPlugin extends JavaPlugin {
                 boolean readOnlySetup = sub.equals("show") || sub.equals("selinfo") || sub.equals("validate")
                         || sub.equals("copy") || sub.equals("select") || sub.equals("saveas");
                 if (!readOnlySetup && isSharedTrackConfigBusy()) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
-                    p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                    playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
                 if (extensionManager != null && extensionManager.isSetupCommandName(sub)) {
@@ -2872,58 +2936,58 @@ public class BoatRacingPlugin extends JavaPlugin {
                 switch (sub) {
                     case "saveas" -> {
                         if (args.length < 3) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-saveas", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-saveas", "label", label)));
                             return true;
                         }
                         String requestedName = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
                         String cleanName = trackLibrary == null ? "" : trackLibrary.normalizeName(requestedName);
                         if (cleanName == null || cleanName.isBlank()) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-saveas", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-saveas", "label", label)));
                             return true;
                         }
                         if (trackLibrary.exists(cleanName)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.saveas-exists", "track", cleanName)));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.saveas-exists", "track", cleanName)));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (!trackLibrary.saveAs(cleanName)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("race.already-running")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.saved-as", "track", trackLibrary.getCurrent())));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.9f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.saved-as", "track", trackLibrary.getCurrent())));
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "select" -> {
                         if (args.length < 3) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-select", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-select", "label", label)));
                             return true;
                         }
                         String requestedTrack = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
                         if (trackLibrary == null || !trackLibrary.exists(requestedTrack)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.select", "track", requestedTrack)));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.select", "track", requestedTrack)));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         if (!trackLibrary.select(requestedTrack)) {
                             String key = trackLibrary.getCurrent();
                             boolean busy = (key != null && isTrackSessionBusy(key)) || isTrackSessionBusy(requestedTrack);
-                            p.sendMessage(Text.colorize(prefix + msg().get(busy ? "race.already-running" : "setup.error.select",
+                            reply.sendMessage(Text.colorize(prefix + msg().get(busy ? "race.already-running" : "setup.error.select",
                                     "track", requestedTrack)));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.track-selected", "track", trackLibrary.getCurrent())));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.track-selected", "track", trackLibrary.getCurrent())));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "wand" -> {
                         es.jaie55.boatracing.track.SelectionManager.giveWand(p);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.wand-ready")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_ITEM_PICKUP, 0.9f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.wand-ready")));
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_ITEM_PICKUP, 0.9f, 1.2f);
                         return true;
                     }
                     case "gates" -> {
@@ -2979,14 +3043,14 @@ public class BoatRacingPlugin extends JavaPlugin {
                         double minSpacing = Math.max(0.5, getConfig().getDouble("setup.min-start-spacing", 3.0));
                         double nearest = nearestStartDistance(loc, trackConfig);
                         trackConfig.addStart(loc);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.start-added", "x", loc.getBlockX(), "y", loc.getBlockY(), "z", loc.getBlockZ(), "world", loc.getWorld().getName())));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.start-added", "x", loc.getBlockX(), "y", loc.getBlockY(), "z", loc.getBlockZ(), "world", loc.getWorld().getName())));
                         if (nearest < minSpacing) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.start-too-close",
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.start-too-close",
                                     "distance", String.format(java.util.Locale.ROOT, "%.1f", nearest),
                                     "min", String.format(java.util.Locale.ROOT, "%.1f", minSpacing))));
                         }
-                        p.sendMessage(Text.colorize(msg().get("setup.start-added-tip")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
+                        reply.sendMessage(Text.colorize(msg().get("setup.start-added-tip")));
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "addstarts" -> {
@@ -2994,7 +3058,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (args.length >= 3) {
                             Integer parsedCount = es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, 50);
                             if (parsedCount == null) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
                                 return true;
                             }
                             count = parsedCount;
@@ -3003,7 +3067,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         if (args.length >= 4) {
                             Double parsedSpacing = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[3], 0.5, 16.0);
                             if (parsedSpacing == null) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("setup.usage.cmd-addstarts", "label", label)));
                                 return true;
                             }
                             spacing = parsedSpacing;
@@ -3023,36 +3087,36 @@ public class BoatRacingPlugin extends JavaPlugin {
                             slot.setPitch(0f);
                             trackConfig.addStart(slot);
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.starts-grid-added",
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.starts-grid-added",
                                 "count", count, "spacing", String.format(java.util.Locale.ROOT, "%.1f", spacing))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "clearstarts" -> {
                         trackConfig.clearStarts();
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.starts-cleared")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.starts-cleared")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "removestart" -> {
                         Integer parsedStart = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
                         if (parsedStart == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.removestart", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.removestart", "label", label)));
                             return true;
                         }
                         int oneBased = parsedStart;
                         int maxStarts = trackConfig.getStarts().size();
                         if (oneBased < 1 || oneBased > maxStarts) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.removestart-invalid", "max", maxStarts)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.removestart-invalid", "max", maxStarts)));
                             return true;
                         }
                         TrackConfig.StartSlot removed = trackConfig.getStarts().get(oneBased - 1);
                         if (!trackConfig.removeStartAt(oneBased - 1)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.removestart-invalid", "max", maxStarts)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.removestart-invalid", "max", maxStarts)));
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get(
+                        reply.sendMessage(Text.colorize(prefix + msg().get(
                                 "setup.start-removed",
                                 "slot", oneBased,
                                 "x", (int) Math.floor(removed.x),
@@ -3060,37 +3124,37 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 "z", (int) Math.floor(removed.z),
                                 "world", removed.world
                         )));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "setfinish" -> {
                         var sel = SelectionUtils.getSelectionDetailed(p);
                         if (sel == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                             Region r = new Region(sel.worldName, sel.box);
                             pushSetupHistory();
                             trackConfig.setFinish(r);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.finish-set", "box", fmtBox(sel.box))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.3f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.finish-set", "box", fmtBox(sel.box))));
+                        playCommandSound(p, org.bukkit.Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.3f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                         case "clearfinish" -> {
                             pushSetupHistory();
                             trackConfig.setFinish(null);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.finish-cleared")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.finish-cleared")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "setpit" -> {
                         var sel = SelectionUtils.getSelectionDetailed(p);
                         if (sel == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         Region r = new Region(sel.worldName, sel.box);
@@ -3102,42 +3166,42 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 teamName = teamName.substring(1, teamName.length()-1);
                             }
                             var ot = teamManager.findByName(teamName);
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("setup.team-not-found"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("setup.team-not-found"))); return true; }
                             trackConfig.setTeamPit(ot.get().getId(), r);
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.pit-set-team", "team", ot.get().getName(), "box", fmtBox(sel.box))));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.pit-set-team", "team", ot.get().getName(), "box", fmtBox(sel.box))));
                         } else {
                             trackConfig.setPitlane(r);
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.pit-set-default", "box", fmtBox(sel.box))));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.pit-set-default", "box", fmtBox(sel.box))));
                         }
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "clearpit" -> {
                         trackConfig.setPitlane(null);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.pit-cleared")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.pit-cleared")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "addcheckpoint" -> {
                         var sel = SelectionUtils.getSelectionDetailed(p);
                         if (sel == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                             Region r = new Region(sel.worldName, sel.box);
                             pushSetupHistory();
                             trackConfig.addCheckpoint(r);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.checkpoint-added", "num", trackConfig.getCheckpoints().size(), "box", fmtBox(sel.box))));
-                        p.sendMessage(Text.colorize(msg().get("setup.checkpoint-added-tip")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.checkpoint-added", "num", trackConfig.getCheckpoints().size(), "box", fmtBox(sel.box))));
+                        reply.sendMessage(Text.colorize(msg().get("setup.checkpoint-added-tip")));
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "autotrace" -> {
                         if (args.length < 3) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.usage", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.usage", "label", label)));
                             return true;
                         }
                         String atAction = args[2].toLowerCase();
@@ -3157,7 +3221,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 Integer gateIndex = args.length >= 4
                                         ? es.jaie55.boatracing.util.SafeParse.intInRange(args[3], 1, Integer.MAX_VALUE) : null;
                                 if (gateIndex == null) {
-                                    p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.delete-usage", "label", label)));
+                                    reply.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.delete-usage", "label", label)));
                                     return true;
                                 }
                                 autoTraceManager.deleteGate(p, gateIndex);
@@ -3165,13 +3229,13 @@ public class BoatRacingPlugin extends JavaPlugin {
                             case "resize" -> {
                                 if (args.length >= 4 && args[3].equalsIgnoreCase("selected")) {
                                     if (args.length < 6) {
-                                        p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
+                                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
                                         return true;
                                     }
                                     Double width = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[4], 0.2, 64.0);
                                     Double height = es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[5], 0.2, 64.0);
                                     if (width == null || height == null) {
-                                        p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
+                                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
                                         return true;
                                     }
                                     autoTraceManager.resizeSelected(p, width / 2.0, height / 2.0);
@@ -3184,12 +3248,12 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 Double height = args.length >= 6
                                         ? es.jaie55.boatracing.util.SafeParse.finiteDoubleInRange(args[5], 0.2, 64.0) : null;
                                 if (gateIndex == null || width == null || height == null) {
-                                    p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
+                                    reply.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.resize-usage", "label", label)));
                                     return true;
                                 }
                                 autoTraceManager.resizeGate(p, gateIndex, width / 2.0, height / 2.0);
                             }
-                            default -> p.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.usage", "label", label)));
+                            default -> reply.sendMessage(Text.colorize(prefix + msg().get("setup.autotrace.usage", "label", label)));
                         }
                         return true;
                     }
@@ -3197,79 +3261,79 @@ public class BoatRacingPlugin extends JavaPlugin {
                         Integer altNumber = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
                         if (altNumber == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.addalt", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.addalt", "label", label)));
                             return true;
                         }
                         var altSel = SelectionUtils.getSelectionDetailed(p);
                         if (altSel == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.no-selection")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         int altIndex = altNumber - 1;
                             Region altRegion = new Region(altSel.worldName, altSel.box);
                             pushSetupHistory();
                             if (!trackConfig.addAlternate(altIndex, altRegion)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-invalid", "max", trackConfig.getCheckpoints().size())));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-invalid", "max", trackConfig.getCheckpoints().size())));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-added", "num", args[2], "box", fmtBox(altSel.box))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-added", "num", args[2], "box", fmtBox(altSel.box))));
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "clearalt" -> {
                         Integer altNumber = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
                         if (altNumber == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.clearalt", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.clearalt", "label", label)));
                             return true;
                         }
                             int altIndex = altNumber - 1;
                             pushSetupHistory();
                             if (!trackConfig.clearAlternates(altIndex)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-none")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-none")));
                         } else {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-cleared", "num", args[2])));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.alternate-cleared", "num", args[2])));
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         }
                     }
                     case "addlight" -> {
                         org.bukkit.block.Block target = p.getTargetBlockExact(6);
                         if (target == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.light-look-cmd")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.light-look-cmd")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
                         boolean ok = trackConfig.addLight(target);
                         if (!ok) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.light-fail")));
-                            p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.light-fail")));
+                            playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.light-added", "x", target.getX(), "y", target.getY(), "z", target.getZ())));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.light-added", "x", target.getX(), "y", target.getY(), "z", target.getZ())));
+                        playCommandSound(p, org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "removelight" -> {
                         Integer lightNumber = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, Integer.MAX_VALUE) : null;
                         if (lightNumber == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.removelight", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.removelight", "label", label)));
                             return true;
                         }
                         int oneBased = lightNumber;
                         int maxLights = trackConfig.getLights().size();
                         if (oneBased < 1 || oneBased > maxLights) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.removelight-invalid", "max", maxLights)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.removelight-invalid", "max", maxLights)));
                             return true;
                         }
                         TrackConfig.LightPos removed = trackConfig.getLights().get(oneBased - 1);
                         if (!trackConfig.removeLightAt(oneBased - 1)) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.removelight-invalid", "max", maxLights)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.removelight-invalid", "max", maxLights)));
                             return true;
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get(
+                        reply.sendMessage(Text.colorize(prefix + msg().get(
                                 "setup.light-removed",
                                 "slot", oneBased,
                                 "x", removed.x,
@@ -3277,21 +3341,21 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 "z", removed.z,
                                 "world", removed.world
                         )));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "clearlights" -> {
                         trackConfig.clearLights();
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.lights-cleared")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.lights-cleared")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "setlaps" -> {
                         Integer parsedLaps = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 1, 1000) : null;
                         if (parsedLaps == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setlaps", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.setlaps", "label", label)));
                             return true;
                         }
                         int laps = parsedLaps;
@@ -3305,8 +3369,8 @@ public class BoatRacingPlugin extends JavaPlugin {
                                 activeSession.setTotalLaps(laps);
                             }
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.laps-set", "laps", laps, "track_info", (tlName != null ? msg().get("setup.track-info", "track", tlName) : ""))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.laps-set", "laps", laps, "track_info", (tlName != null ? msg().get("setup.track-info", "track", tlName) : ""))));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
@@ -3314,7 +3378,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         Integer parsedPitstops = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.intInRange(args[2], 0, 100) : null;
                         if (parsedPitstops == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpitstops", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpitstops", "label", label)));
                             return true;
                         }
                         int req = parsedPitstops;
@@ -3326,8 +3390,8 @@ public class BoatRacingPlugin extends JavaPlugin {
                             if (activeSession != null) activeSession.setMandatoryPitstops(req);
                         }
                         trackConfig.setRacingOverride("mandatory-pitstops", req);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.pitstops-set", "count", req, "track_info", (tlNamePit != null ? msg().get("setup.track-info", "track", tlNamePit) : ""))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.pitstops-set", "count", req, "track_info", (tlNamePit != null ? msg().get("setup.track-info", "track", tlNamePit) : ""))));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
@@ -3335,7 +3399,7 @@ public class BoatRacingPlugin extends JavaPlugin {
                         Long parsedSecs = args.length >= 3
                                 ? es.jaie55.boatracing.util.SafeParse.longInRange(args[2], 1L, 86_400L) : null;
                         if (parsedSecs == null) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setregtime", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.setregtime", "label", label)));
                             return true;
                         }
                         long secs = parsedSecs;
@@ -3346,14 +3410,14 @@ public class BoatRacingPlugin extends JavaPlugin {
                             RaceManager activeSession = findRaceSessionByKey(normalizeTrackKey(tlNameRt));
                             if (activeSession != null) activeSession.loadSettings();
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.regtime-set", "seconds", secs, "track_info", (tlNameRt != null ? msg().get("setup.track-info", "track", tlNameRt) : ""))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.regtime-set", "seconds", secs, "track_info", (tlNameRt != null ? msg().get("setup.track-info", "track", tlNameRt) : ""))));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "setcosmetics" -> {
                         if (args.length < 3 || !(args[2].equalsIgnoreCase("true") || args[2].equalsIgnoreCase("false"))) {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setcosmetics", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.setcosmetics", "label", label)));
                             return true;
                         }
                         boolean enabled = Boolean.parseBoolean(args[2]);
@@ -3364,10 +3428,10 @@ public class BoatRacingPlugin extends JavaPlugin {
                             RaceManager activeSession = findRaceSessionByKey(normalizeTrackKey(tlNameCos));
                             if (activeSession != null) activeSession.loadSettings();
                         }
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.cosmetics-set",
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.cosmetics-set",
                                 "state", msg().get(enabled ? "setup.status-yes" : "setup.status-no"),
                                 "track_info", (tlNameCos != null ? msg().get("setup.track-info", "track", tlNameCos) : ""))));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
@@ -3384,14 +3448,14 @@ public class BoatRacingPlugin extends JavaPlugin {
                         cfg.set("racing.lobby.pitch", loc.getPitch());
                         saveConfig();
                         raceManager.loadSettings();
-                        p.sendMessage(Text.colorize(prefix + msg().get(
+                        reply.sendMessage(Text.colorize(prefix + msg().get(
                                 "setup.lobby-set",
                                 "x", loc.getBlockX(),
                                 "y", loc.getBlockY(),
                                 "z", loc.getBlockZ(),
                                 "world", worldName
                         )));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.2f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
@@ -3400,46 +3464,46 @@ public class BoatRacingPlugin extends JavaPlugin {
                         cfg.set("racing.lobby.enabled", false);
                         saveConfig();
                         raceManager.loadSettings();
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.lobby-cleared")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.lobby-cleared")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                         return true;
                     }
                     case "setpos" -> {
-                        if (args.length < 4) { p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpos", "label", label))); return true; }
+                        if (args.length < 4) { reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpos", "label", label))); return true; }
                         org.bukkit.OfflinePlayer off = resolveOffline(args[2]);
-                        if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("setup.player-not-found"))); return true; }
+                        if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("setup.player-not-found"))); return true; }
                         String slotArg = args[3];
                         if (slotArg.equalsIgnoreCase("auto")) {
                             trackConfig.clearCustomStartSlot(off.getUniqueId());
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-removed", "player", displayName(off))));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-removed", "player", displayName(off))));
                         } else if (slotArg.matches("\\d+")) {
                             Integer parsedSlot = es.jaie55.boatracing.util.SafeParse.intInRange(slotArg, 1, Integer.MAX_VALUE);
                             if (parsedSlot == null || parsedSlot > trackConfig.getStarts().size()) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-invalid", "max", trackConfig.getStarts().size())));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-invalid", "max", trackConfig.getStarts().size())));
                                 return true;
                             }
                             int oneBased = parsedSlot;
                             trackConfig.setCustomStartSlot(off.getUniqueId(), oneBased - 1);
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-set", "player", displayName(off), "slot", oneBased)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-set", "player", displayName(off), "slot", oneBased)));
                         } else {
-                            p.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpos", "label", label)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.setpos", "label", label)));
                         }
                         return true;
                     }
                     case "clearpos" -> {
-                        if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("setup.error.clearpos", "label", label))); return true; }
+                        if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.clearpos", "label", label))); return true; }
                         org.bukkit.OfflinePlayer off = resolveOffline(args[2]);
-                        if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("setup.player-not-found"))); return true; }
+                        if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("setup.player-not-found"))); return true; }
                         trackConfig.clearCustomStartSlot(off.getUniqueId());
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-removed", "player", displayName(off))));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.setpos-removed", "player", displayName(off))));
                         return true;
                     }
                         case "clearcheckpoints" -> {
                             pushSetupHistory();
                             trackConfig.clearCheckpoints();
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.checkpoints-cleared")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.checkpoints-cleared")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                         if (setupWizard != null) setupWizard.afterAction(p);
                     }
                     case "show" -> {
@@ -3450,23 +3514,23 @@ public class BoatRacingPlugin extends JavaPlugin {
                         boolean hasPit = trackConfig.getPitlane() != null;
                         int teamPitCount = trackConfig.getTeamPits().size();
                         int customStarts = trackConfig.getCustomStartSlots().size();
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.show.header")));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.show.header")));
                         String tname = (getTrackLibrary() != null && getTrackLibrary().getCurrent() != null) ? getTrackLibrary().getCurrent() : msg().get("general.unsaved");
-                        p.sendMessage(Text.colorize(msg().get("setup.show.track", "track", tname)));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.track", "track", tname)));
                         String currentTrack = getSelectedTrackName();
                         if (currentTrack == null || currentTrack.isBlank() || "unsaved".equalsIgnoreCase(currentTrack)) {
-                            p.sendMessage(Text.colorize(msg().get("setup.show.unsaved-hint")));
+                            reply.sendMessage(Text.colorize(msg().get("setup.show.unsaved-hint")));
                         }
-                        p.sendMessage(Text.colorize(msg().get("setup.show.starts", "count", starts)));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.lights", "count", lights)));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.finish", "status", msg().get(hasFinish ? "setup.status-yes" : "setup.status-no"))));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.pit-default", "status", msg().get(hasPit ? "setup.status-yes" : "setup.status-no"))));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.pit-teams", "info", (teamPitCount > 0 ? msg().get("setup.show.info-configured", "count", teamPitCount) : msg().get("general.none")))));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.custom-starts", "info", (customStarts > 0 ? msg().get("setup.show.info-players", "count", customStarts) : msg().get("general.none")))));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.checkpoints", "count", cps)));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.pitstops", "count", raceManager.getMandatoryPitstops())));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.laps", "count", raceManager.getTotalLaps())));
-                        p.sendMessage(Text.colorize(msg().get("setup.show.regtime", "seconds", raceManager.getRegistrationSeconds())));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.starts", "count", starts)));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.lights", "count", lights)));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.finish", "status", msg().get(hasFinish ? "setup.status-yes" : "setup.status-no"))));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.pit-default", "status", msg().get(hasPit ? "setup.status-yes" : "setup.status-no"))));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.pit-teams", "info", (teamPitCount > 0 ? msg().get("setup.show.info-configured", "count", teamPitCount) : msg().get("general.none")))));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.custom-starts", "info", (customStarts > 0 ? msg().get("setup.show.info-players", "count", customStarts) : msg().get("general.none")))));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.checkpoints", "count", cps)));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.pitstops", "count", raceManager.getMandatoryPitstops())));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.laps", "count", raceManager.getTotalLaps())));
+                        reply.sendMessage(Text.colorize(msg().get("setup.show.regtime", "seconds", raceManager.getRegistrationSeconds())));
                         // Show per-track racing overrides if any. These keys are already shown above
                         // with their localized labels, so do not repeat them as raw config keys.
                         java.util.Map<String, Object> overrides = trackConfig.getRacingOverrides();
@@ -3477,20 +3541,20 @@ public class BoatRacingPlugin extends JavaPlugin {
                             shownOverrides.add(oe);
                         }
                         if (!shownOverrides.isEmpty()) {
-                            p.sendMessage(Text.colorize(msg().get("setup.show.overrides-header")));
+                            reply.sendMessage(Text.colorize(msg().get("setup.show.overrides-header")));
                             for (java.util.Map.Entry<String, Object> oe : shownOverrides) {
-                                p.sendMessage(Text.colorize(msg().get("setup.show.override-entry", "key", oe.getKey(), "value", oe.getValue())));
+                                reply.sendMessage(Text.colorize(msg().get("setup.show.override-entry", "key", oe.getKey(), "value", oe.getValue())));
                             }
                         }
-                        p.sendMessage(quickActionsLine(label));
+                        reply.sendMessage(quickActionsLine(label));
                     }
                     case "validate" -> validateTrack(p);
                     case "selinfo" -> {
                         java.util.List<String> dump = SelectionUtils.debugSelection(p);
-                        p.sendMessage(Text.colorize(prefix + msg().get("setup.selection-info")));
-                        for (String line : dump) p.sendMessage(Text.colorize(msg().get("setup.show.selection-entry", "line", line)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("setup.selection-info")));
+                        for (String line : dump) reply.sendMessage(Text.colorize(msg().get("setup.show.selection-entry", "line", line)));
                     }
-                    default -> p.sendMessage(Text.colorize(prefix + msg().get("setup.error.unknown-subcommand", "label", label)));
+                    default -> reply.sendMessage(Text.colorize(prefix + msg().get("setup.error.unknown-subcommand", "label", label)));
                 }
                 return true;
             }
@@ -3508,6 +3572,10 @@ public class BoatRacingPlugin extends JavaPlugin {
                         sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                         return true;
                     }
+                    if (p == null) {
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.admin-help", "label", label)));
+                        return true;
+                    }
                     // Open Admin GUI by default
                     adminGUI.openMain(p);
                     return true;
@@ -3522,28 +3590,28 @@ public class BoatRacingPlugin extends JavaPlugin {
                     java.util.Set<String> availableLanguages = getAvailableLanguageCodes();
 
                     if (args.length < 3) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.language", "label", label)));
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.language-current", "lang", currentLang)));
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.language-available", "langs", String.join(", ", availableLanguages))));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.language", "label", label)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-current", "lang", currentLang)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-available", "langs", String.join(", ", availableLanguages))));
                         return true;
                     }
 
                     String requestedRaw = normalizeLanguageCode(args[2]);
                     if (!isValidLanguageCode(requestedRaw)) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.language-invalid-code", "code", requestedRaw)));
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.language", "label", label)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-invalid-code", "code", requestedRaw)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.language", "label", label)));
                         return true;
                     }
 
                     String requestedLang = resolveCanonicalLanguageCode(requestedRaw);
                     if (!hasLanguageBundle(requestedLang)) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.language-not-found", "code", requestedRaw)));
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.language-available", "langs", String.join(", ", availableLanguages))));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-not-found", "code", requestedRaw)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-available", "langs", String.join(", ", availableLanguages))));
                         return true;
                     }
 
                     if (requestedLang.equalsIgnoreCase(currentLang)) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("admin.language-already-set", "lang", requestedLang)));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-already-set", "lang", requestedLang)));
                         return true;
                     }
 
@@ -3551,74 +3619,80 @@ public class BoatRacingPlugin extends JavaPlugin {
                     saveConfig();
                     this.messageManager.reload();
                     if (extensionManager != null) extensionManager.reloadMessages();
-                    p.sendMessage(Text.colorize(prefix + msg().get("admin.language-updated", "old", currentLang, "new", requestedLang)));
-                    p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                    reply.sendMessage(Text.colorize(prefix + msg().get("admin.language-updated", "old", currentLang, "new", requestedLang)));
+                    playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                     return true;
                 }
                 if (args[1].equalsIgnoreCase("help")) {
                     if (!canUseAdmin) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                         return true;
                     }
-                    p.sendMessage(Text.colorize(prefix + msg().get("admin.help.header")));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.team-create", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.team-delete", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.team-rename", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.team-color", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.team-add", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.team-remove", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.player-setteam", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.player-setnumber", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.player-setboat", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.language", "label", label)));
-                    p.sendMessage(Text.colorize(msg().get("admin.help.tracks", "label", label)));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("admin.help.header")));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.team-create", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.team-delete", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.team-rename", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.team-color", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.team-add", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.team-remove", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.player-setteam", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.player-setnumber", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.player-setboat", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.language", "label", label)));
+                    reply.sendMessage(Text.colorize(msg().get("admin.help.tracks", "label", label)));
                     return true;
                 }
                 if (args[1].equalsIgnoreCase("tracks")) {
                     if (!canUseAdmin) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                         return true;
                     }
                     if (!sender.hasPermission("boatracing.setup")) { sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission"))); return true; }
+                    if (!requireCommandPlayer(sender, p)) return true;
                     tracksGUI.open(p);
                     return true;
                 }
                 // admin team ...
                 if (args[1].equalsIgnoreCase("team")) {
                     if (!canUseAdmin) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                         return true;
                     }
-                    if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-main", "label", label))); return true; }
+                    if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-main", "label", label))); return true; }
                     String op = args[2].toLowerCase();
                     switch (op) {
                         case "create" -> {
-                            if (args.length < 4) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-create", "label", label))); return true; }
+                            if (args.length < 4) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-create", "label", label))); return true; }
                             String name = args[3];
                             org.bukkit.DyeColor color = org.bukkit.DyeColor.WHITE;
                             if (args.length >= 5) {
-                                try { color = org.bukkit.DyeColor.valueOf(args[4].toUpperCase()); } catch (Exception ex) { p.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-color"))); return true; }
+                                try { color = org.bukkit.DyeColor.valueOf(args[4].toUpperCase()); } catch (Exception ex) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-color"))); return true; }
                             }
-                            java.util.UUID firstMemberId = p.getUniqueId();
+                            java.util.UUID firstMemberId;
                             if (args.length >= 6) {
-                                org.bukkit.OfflinePlayer off = Bukkit.getOfflinePlayer(args[5]);
-                                if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
+                                org.bukkit.OfflinePlayer off = resolveOffline(args[5]);
+                                if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
                                 firstMemberId = off.getUniqueId();
+                            } else if (p != null) {
+                                firstMemberId = p.getUniqueId();
+                            } else {
+                                reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-create", "label", label)));
+                                return true;
                             }
-                            if (teamManager.findByName(name).isPresent()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-name-exists"))); return true; }
+                            if (teamManager.findByName(name).isPresent()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-name-exists"))); return true; }
                             teamManager.createTeam(firstMemberId, name, color);
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.team-created-colored", "name", name, "color", color.name())));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-created-colored", "name", name, "color", color.name())));
                             return true;
                         }
                         case "delete" -> {
-                            if (args.length < 4) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-delete", "label", label))); return true; }
+                            if (args.length < 4) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-delete", "label", label))); return true; }
                             String name = args[3];
                             var ot = teamManager.findByName(name);
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
                             // Notify members before deletion
                             java.util.List<java.util.UUID> members = new java.util.ArrayList<>(ot.get().getMembers());
                             teamManager.removeTeam(ot.get());
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.team-deleted")));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-deleted")));
                             for (java.util.UUID m : members) {
                                 org.bukkit.OfflinePlayer memOp = Bukkit.getOfflinePlayer(m);
                                 if (memOp.isOnline() && memOp.getPlayer() != null) {
@@ -3626,18 +3700,18 @@ public class BoatRacingPlugin extends JavaPlugin {
                                     memOp.getPlayer().playSound(memOp.getPlayer().getLocation(), org.bukkit.Sound.BLOCK_ANVIL_LAND, 0.6f, 0.9f);
                                 }
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
                         case "rename" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-rename", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-rename", "label", label))); return true; }
                             var ot = teamManager.findByName(args[3]);
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
                             String newName = args[4];
-                            if (teamManager.findByName(newName).isPresent()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-name-exists"))); return true; }
+                            if (teamManager.findByName(newName).isPresent()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-name-exists"))); return true; }
                             ot.get().setName(newName);
                             teamManager.save();
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.team-renamed", "name", newName)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-renamed", "name", newName)));
                             for (java.util.UUID m : ot.get().getMembers()) {
                                 org.bukkit.OfflinePlayer memOp = Bukkit.getOfflinePlayer(m);
                                 if (memOp.isOnline() && memOp.getPlayer() != null) {
@@ -3645,18 +3719,18 @@ public class BoatRacingPlugin extends JavaPlugin {
                                     memOp.getPlayer().playSound(memOp.getPlayer().getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                                 }
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
                         case "color" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-color", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-color", "label", label))); return true; }
                             var ot = teamManager.findByName(args[3]);
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
                             org.bukkit.DyeColor color;
-                            try { color = org.bukkit.DyeColor.valueOf(args[4].toUpperCase()); } catch (Exception ex) { p.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-color"))); return true; }
+                            try { color = org.bukkit.DyeColor.valueOf(args[4].toUpperCase()); } catch (Exception ex) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-color"))); return true; }
                             ot.get().setColor(color);
                             teamManager.save();
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.team-color-set", "color", color.name())));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-color-set", "color", color.name())));
                             for (java.util.UUID m : ot.get().getMembers()) {
                                 org.bukkit.OfflinePlayer memOp = Bukkit.getOfflinePlayer(m);
                                 if (memOp.isOnline() && memOp.getPlayer() != null) {
@@ -3664,73 +3738,73 @@ public class BoatRacingPlugin extends JavaPlugin {
                                     memOp.getPlayer().playSound(memOp.getPlayer().getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                                 }
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
                         case "add" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-add", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-add", "label", label))); return true; }
                             var ot = teamManager.findByName(args[3]);
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
                             org.bukkit.OfflinePlayer off = Bukkit.getOfflinePlayer(args[4]);
-                            if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
+                            if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
                             // remove from previous team if any
                             teamManager.getTeamByMember(off.getUniqueId()).ifPresent(prev -> { prev.removeMember(off.getUniqueId()); });
                             boolean ok = teamManager.addMember(ot.get(), off.getUniqueId());
-                            if (!ok) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-full", "max", teamManager.getMaxMembers()))); return true; }
+                            if (!ok) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-full", "max", teamManager.getMaxMembers()))); return true; }
                             teamManager.save();
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.member-added", "player", off.getName())));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.member-added", "player", off.getName())));
                             if (off.isOnline() && off.getPlayer() != null) {
                                 off.getPlayer().sendMessage(Text.colorize(prefix + msg().get("admin.member-added-notify", "team", ot.get().getName())));
                                 off.getPlayer().playSound(off.getPlayer().getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
                         case "remove" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-remove", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.team-remove", "label", label))); return true; }
                             var ot = teamManager.findByName(args[3]);
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
                             org.bukkit.OfflinePlayer off = Bukkit.getOfflinePlayer(args[4]);
-                            if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
+                            if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
                             boolean ok = teamManager.removeMember(ot.get(), off.getUniqueId());
-                            if (!ok) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-member"))); return true; }
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.player-removed")));
+                            if (!ok) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-member"))); return true; }
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-removed")));
                             teamManager.save();
                             if (off.isOnline() && off.getPlayer() != null) {
                                 off.getPlayer().sendMessage(Text.colorize(prefix + msg().get("admin.player-removed-notify", "team", ot.get().getName())));
                                 off.getPlayer().playSound(off.getPlayer().getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
-                        default -> { p.sendMessage(Text.colorize(prefix + msg().get("admin.unknown-team-op"))); return true; }
+                        default -> { reply.sendMessage(Text.colorize(prefix + msg().get("admin.unknown-team-op"))); return true; }
                     }
                 }
                 // admin player ...
                 if (args[1].equalsIgnoreCase("player")) {
                     if (!canUseAdmin) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
                         return true;
                     }
-                    if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-main", "label", label))); return true; }
+                    if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-main", "label", label))); return true; }
                     String op = args[2].toLowerCase();
                     switch (op) {
                         case "setteam" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setteam", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setteam", "label", label))); return true; }
                             org.bukkit.OfflinePlayer off = resolveOffline(args[3]);
-                            if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
+                            if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
                             String teamName = args[4];
                             teamManager.getTeamByMember(off.getUniqueId()).ifPresent(prev -> prev.removeMember(off.getUniqueId()));
                             if (!teamName.equalsIgnoreCase("none")) {
                                 var ot = teamManager.findByName(teamName);
-                                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
-                                if (!teamManager.addMember(ot.get(), off.getUniqueId())) { p.sendMessage(Text.colorize(prefix + msg().get("admin.team-full", "max", teamManager.getMaxMembers()))); return true; }
+                                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-not-found"))); return true; }
+                                if (!teamManager.addMember(ot.get(), off.getUniqueId())) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.team-full", "max", teamManager.getMaxMembers()))); return true; }
                             }
                             teamManager.save();
                             if (teamName.equalsIgnoreCase("none")) {
-                                p.sendMessage(Text.colorize(prefix + msg().get("admin.player-unset-team")));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-unset-team")));
                             } else {
-                                p.sendMessage(Text.colorize(prefix + msg().get("admin.player-assigned", "team", teamName)));
+                                reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-assigned", "team", teamName)));
                             }
                             if (off.isOnline() && off.getPlayer() != null) {
                                 if (teamName.equalsIgnoreCase("none")) {
@@ -3741,37 +3815,37 @@ public class BoatRacingPlugin extends JavaPlugin {
                                     off.getPlayer().playSound(off.getPlayer().getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                                 }
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
                         case "setnumber" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setnumber", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setnumber", "label", label))); return true; }
                             org.bukkit.OfflinePlayer off = resolveOffline(args[3]);
-                            if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
+                            if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
                             Integer parsedNum = es.jaie55.boatracing.util.SafeParse.intInRange(args[4], 1, 99);
                             if (parsedNum == null) {
-                                p.sendMessage(Text.colorize(prefix + msg().get(args[4].matches("[+-]?\\d+")
+                                reply.sendMessage(Text.colorize(prefix + msg().get(args[4].matches("[+-]?\\d+")
                                         ? "admin.number-out-of-range" : "admin.invalid-number")));
                                 return true;
                             }
                             int num = parsedNum;
                             var ot = teamManager.getTeamByMember(off.getUniqueId());
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-no-team"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-no-team"))); return true; }
                             // Optional: global uniqueness check could go here
                             ot.get().setRacerNumber(off.getUniqueId(), num);
                             teamManager.save();
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.racer-number-set", "player", off.getName(), "num", num)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.racer-number-set", "player", off.getName(), "num", num)));
                             if (off.isOnline() && off.getPlayer() != null) {
                                 off.getPlayer().sendMessage(Text.colorize(prefix + msg().get("admin.racer-number-changed-notify", "num", num)));
                                 off.getPlayer().playSound(off.getPlayer().getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
                         case "setboat" -> {
-                            if (args.length < 5) { p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setboat", "label", label))); return true; }
+                            if (args.length < 5) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.player-setboat", "label", label))); return true; }
                             org.bukkit.OfflinePlayer off = resolveOffline(args[3]);
-                            if (off == null || off.getUniqueId() == null) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
+                            if (off == null || off.getUniqueId() == null) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-not-found"))); return true; }
                             String type = args[4].toUpperCase();
                             // Validate against allowed boats: boats, chest boats, and raft names
                             java.util.Set<String> allowed = new java.util.LinkedHashSet<>();
@@ -3782,34 +3856,34 @@ public class BoatRacingPlugin extends JavaPlugin {
                             // Also accept RAFT/CHEST_RAFT tokens even if not present as Materials
                             allowed.add("RAFT");
                             allowed.add("CHEST_RAFT");
-                            if (!allowed.contains(type)) { p.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-boat"))); return true; }
+                            if (!allowed.contains(type)) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.invalid-boat"))); return true; }
                             var ot = teamManager.getTeamByMember(off.getUniqueId());
-                            if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("admin.player-no-team"))); return true; }
+                            if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("admin.player-no-team"))); return true; }
                             ot.get().setBoatType(off.getUniqueId(), type);
                             teamManager.save();
-                            p.sendMessage(Text.colorize(prefix + msg().get("admin.boat-changed", "boat", type)));
+                            reply.sendMessage(Text.colorize(prefix + msg().get("admin.boat-changed", "boat", type)));
                             if (off.isOnline() && off.getPlayer() != null) {
                                 off.getPlayer().sendMessage(Text.colorize(prefix + msg().get("admin.boat-changed-notify", "boat", type)));
                                 off.getPlayer().playSound(off.getPlayer().getLocation(), org.bukkit.Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
                             }
-                            p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
+                            playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.9f, 1.1f);
                             return true;
                         }
-                        default -> { p.sendMessage(Text.colorize(prefix + msg().get("admin.unknown-player-op"))); return true; }
+                        default -> { reply.sendMessage(Text.colorize(prefix + msg().get("admin.unknown-player-op"))); return true; }
                     }
                 }
-                p.sendMessage(Text.colorize(prefix + msg().get("admin.usage.admin-help", "label", label)));
+                reply.sendMessage(Text.colorize(prefix + msg().get("admin.usage.admin-help", "label", label)));
                 return true;
             }
             if (!args[0].equalsIgnoreCase("teams")) {
-                p.sendMessage(Text.colorize(prefix + msg().get("race.usage.main", "label", label)));
+                reply.sendMessage(Text.colorize(prefix + msg().get("race.usage.main", "label", label)));
                 return true;
             }
             // /boatracing teams
             if (args.length == 1) {
                 if (!sender.hasPermission("boatracing.teams")) {
                     sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                    if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                    if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                     return true;
                 }
                 teamGUI.openMain(p);
@@ -3818,29 +3892,29 @@ public class BoatRacingPlugin extends JavaPlugin {
             // /boatracing teams create <name>
             if (!sender.hasPermission("boatracing.teams")) {
                 sender.sendMessage(Text.colorize(prefix + msg().get("general.no-permission")));
-                if (sender == p) p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+                if (sender == p) playCommandSound(p, org.bukkit.Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
                 return true;
             }
             if (args.length >= 2 && args[1].equalsIgnoreCase("create")) {
                 boolean allowCreate = getConfig().getBoolean("player-actions.allow-team-create", true);
-                if (!allowCreate) { p.sendMessage(Text.colorize(prefix + msg().get("team.create-restricted"))); return true; }
+                if (!allowCreate) { reply.sendMessage(Text.colorize(prefix + msg().get("team.create-restricted"))); return true; }
                 if (teamManager.getTeamByMember(p.getUniqueId()).isPresent()) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.already-in-team")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.already-in-team")));
                     return true;
                 }
                 if (args.length < 3) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.create-usage")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.create-usage")));
                     return true;
                 }
                 String name = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
                 String err = es.jaie55.boatracing.ui.TeamGUI.validateNameMessage(name);
                 if (err != null) {
-                    p.sendMessage(Text.colorize(prefix + msg().get(err)));
+                    reply.sendMessage(Text.colorize(prefix + msg().get(err)));
                     return true;
                 }
                 boolean exists = teamManager.getTeams().stream().anyMatch(t -> t.getName().equalsIgnoreCase(name));
                 if (exists) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.name-exists")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.name-exists")));
                     return true;
                 }
                 teamManager.createTeam(p, name, org.bukkit.DyeColor.WHITE);
@@ -3849,51 +3923,51 @@ public class BoatRacingPlugin extends JavaPlugin {
             // /boatracing teams rename <new name>
             if (args.length >= 2 && args[1].equalsIgnoreCase("rename")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
                 es.jaie55.boatracing.team.Team t = ot.get();
                 boolean allowRename = getConfig().getBoolean("player-actions.allow-team-rename", false);
                 if (!allowRename && !sender.hasPermission("boatracing.admin")) { sender.sendMessage(Text.colorize(prefix + msg().get("team.rename-restricted"))); return true; }
-                if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("team.rename-usage"))); return true; }
+                if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("team.rename-usage"))); return true; }
                 String name = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
                 String err = es.jaie55.boatracing.ui.TeamGUI.validateNameMessage(name);
-                if (err != null) { p.sendMessage(Text.colorize(prefix + msg().get(err))); return true; }
+                if (err != null) { reply.sendMessage(Text.colorize(prefix + msg().get(err))); return true; }
                 boolean exists = teamManager.getTeams().stream().anyMatch(tt -> tt != t && tt.getName().equalsIgnoreCase(name));
-                if (exists) { p.sendMessage(Text.colorize(prefix + msg().get("team.name-exists"))); return true; }
+                if (exists) { reply.sendMessage(Text.colorize(prefix + msg().get("team.name-exists"))); return true; }
                 t.setName(name); teamManager.save();
-                p.sendMessage(Text.colorize(prefix + msg().get("team.renamed", "name", name)));
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.renamed", "name", name)));
                 return true;
             }
             // /boatracing teams color <dyeColor>
             if (args.length >= 2 && args[1].equalsIgnoreCase("color")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
                 es.jaie55.boatracing.team.Team t = ot.get();
                 boolean allowColor = getConfig().getBoolean("player-actions.allow-team-color", false);
                 if (!allowColor && !sender.hasPermission("boatracing.admin")) { sender.sendMessage(Text.colorize(prefix + msg().get("team.color-restricted"))); return true; }
-                if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("team.color-usage"))); return true; }
+                if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("team.color-usage"))); return true; }
                 try {
                     org.bukkit.DyeColor dc = org.bukkit.DyeColor.valueOf(args[2].toUpperCase());
                     t.setColor(dc); teamManager.save();
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.color-set", "color", dc.name())));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.color-set", "color", dc.name())));
                 } catch (IllegalArgumentException ex) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.invalid-color")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.invalid-color")));
                 }
                 return true;
             }
             // /boatracing teams join <team name>
             if (args.length >= 2 && args[1].equalsIgnoreCase("join")) {
                 if (teamManager.getTeamByMember(p.getUniqueId()).isPresent()) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.already-in-team")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.already-in-team")));
                     return true;
                 }
-                if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("team.join-usage"))); return true; }
+                if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("team.join-usage"))); return true; }
                 String name = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
                 es.jaie55.boatracing.team.Team target = teamManager.getTeams().stream()
                     .filter(t -> t.getName().equalsIgnoreCase(name)).findFirst().orElse(null);
-                if (target == null) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-found"))); return true; }
-                if (target.getMembers().size() >= teamManager.getMaxMembers()) { p.sendMessage(Text.colorize(prefix + msg().get("team.full"))); return true; }
+                if (target == null) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-found"))); return true; }
+                if (target.getMembers().size() >= teamManager.getMaxMembers()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.full"))); return true; }
                 target.addMember(p.getUniqueId()); teamManager.save();
-                p.sendMessage(Text.colorize(prefix + msg().get("team.joined", "team", target.getName())));
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.joined", "team", target.getName())));
                 for (java.util.UUID m : target.getMembers()) {
                     if (m.equals(p.getUniqueId())) continue;
                     org.bukkit.OfflinePlayer op = Bukkit.getOfflinePlayer(m);
@@ -3906,17 +3980,17 @@ public class BoatRacingPlugin extends JavaPlugin {
             // /boatracing teams leave (with confirm if team would be empty)
             if (args.length >= 2 && args[1].equalsIgnoreCase("leave")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
                 es.jaie55.boatracing.team.Team t = ot.get();
                 if (t.getMembers().size() <= 1) {
                     pendingDisband.add(p.getUniqueId());
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.last-member-warning")));
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.confirm-prompt", "label", label)));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.last-member-warning")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.confirm-prompt", "label", label)));
                     return true;
                 }
                 t.removeMember(p.getUniqueId());
                 teamManager.save();
-                p.sendMessage(Text.colorize(prefix + msg().get("team.left")));
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.left")));
                 for (java.util.UUID m : t.getMembers()) {
                     org.bukkit.OfflinePlayer op = Bukkit.getOfflinePlayer(m);
                     if (op.isOnline() && op.getPlayer() != null) {
@@ -3928,39 +4002,39 @@ public class BoatRacingPlugin extends JavaPlugin {
             // /boatracing teams kick <playerName> (with confirm)
             if (args.length >= 2 && args[1].equalsIgnoreCase("kick")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
-                p.sendMessage(Text.colorize(prefix + msg().get("team.kick-admin-only", "label", label)));
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.kick-admin-only", "label", label)));
                 return true;
             }
             // /boatracing teams transfer <playerName>
             if (args.length >= 2 && args[1].equalsIgnoreCase("transfer")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
-                p.sendMessage(Text.colorize(prefix + msg().get("team.transfer-removed")));
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.transfer-removed")));
                 return true;
             }
             // /boatracing teams boat <type>
             if (args.length >= 2 && args[1].equalsIgnoreCase("boat")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
-                if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("team.boat-usage"))); return true; }
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("team.boat-usage"))); return true; }
                 boolean allowBoat = getConfig().getBoolean("player-actions.allow-set-boat", true);
-                if (!allowBoat) { p.sendMessage(Text.colorize(prefix + msg().get("team.boat-restricted"))); return true; }
+                if (!allowBoat) { reply.sendMessage(Text.colorize(prefix + msg().get("team.boat-restricted"))); return true; }
                 String type = args[2].toUpperCase();
                 // Accept RAFT tokens directly, otherwise require a valid BOAT material
                 if (type.equals("RAFT") || type.equals("CHEST_RAFT")) {
                     ot.get().setBoatType(p.getUniqueId(), type);
                     teamManager.save();
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.boat-set", "boat", type.toLowerCase())));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.boat-set", "boat", type.toLowerCase())));
                 } else {
                     try {
                         org.bukkit.Material m = org.bukkit.Material.valueOf(type);
                         if (!m.name().endsWith("BOAT")) throw new IllegalArgumentException();
                         ot.get().setBoatType(p.getUniqueId(), m.name());
                         teamManager.save();
-                        p.sendMessage(Text.colorize(prefix + msg().get("team.boat-set", "boat", type.toLowerCase())));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("team.boat-set", "boat", type.toLowerCase())));
                     } catch (IllegalArgumentException ex) {
-                        p.sendMessage(Text.colorize(prefix + msg().get("team.invalid-boat")));
+                        reply.sendMessage(Text.colorize(prefix + msg().get("team.invalid-boat")));
                     }
                 }
                 return true;
@@ -3968,42 +4042,42 @@ public class BoatRacingPlugin extends JavaPlugin {
             // /boatracing teams number <1-99>
             if (args.length >= 2 && args[1].equalsIgnoreCase("number")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
-                if (args.length < 3) { p.sendMessage(Text.colorize(prefix + msg().get("team.number-usage"))); return true; }
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                if (args.length < 3) { reply.sendMessage(Text.colorize(prefix + msg().get("team.number-usage"))); return true; }
                 boolean allowNumber = getConfig().getBoolean("player-actions.allow-set-number", true);
-                if (!allowNumber) { p.sendMessage(Text.colorize(prefix + msg().get("team.number-restricted"))); return true; }
+                if (!allowNumber) { reply.sendMessage(Text.colorize(prefix + msg().get("team.number-restricted"))); return true; }
                 String s = args[2];
                 Integer parsedNumber = es.jaie55.boatracing.util.SafeParse.intInRange(s, 1, 99);
                 if (parsedNumber == null) {
-                    p.sendMessage(Text.colorize(prefix + msg().get(s.matches("[+-]?\\d+")
+                    reply.sendMessage(Text.colorize(prefix + msg().get(s.matches("[+-]?\\d+")
                             ? "admin.number-out-of-range" : "admin.invalid-number")));
                     return true;
                 }
                 int n = parsedNumber;
                 ot.get().setRacerNumber(p.getUniqueId(), n); teamManager.save();
-                p.sendMessage(Text.colorize(prefix + msg().get("team.number-set", "number", String.valueOf(n))));
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.number-set", "number", String.valueOf(n))));
                 return true;
             }
             // /boatracing teams disband y /boatracing teams confirm
             if (args.length >= 2 && args[1].equalsIgnoreCase("disband")) {
                 java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
-                p.sendMessage(Text.colorize(prefix + msg().get("team.disband-admin-only", "label", label)));
+                if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.disband-admin-only", "label", label)));
                 return true;
             }
             if (args.length >= 2 && args[1].equalsIgnoreCase("confirm")) {
                 // Confirm pending dangerous actions (last-member leave -> disband)
                 if (pendingDisband.remove(p.getUniqueId())) {
                     java.util.Optional<es.jaie55.boatracing.team.Team> ot = teamManager.getTeamByMember(p.getUniqueId());
-                    if (ot.isEmpty()) { p.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
+                    if (ot.isEmpty()) { reply.sendMessage(Text.colorize(prefix + msg().get("team.not-in-team"))); return true; }
                     es.jaie55.boatracing.team.Team t = ot.get();
                     // Proceed: remove member (self) and delete team since no members left
                     t.removeMember(p.getUniqueId());
                     teamManager.deleteTeam(t);
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.left-and-deleted")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.left-and-deleted")));
                     return true;
                 }
-                p.sendMessage(Text.colorize(prefix + msg().get("team.nothing-to-confirm")));
+                reply.sendMessage(Text.colorize(prefix + msg().get("team.nothing-to-confirm")));
                 return true;
             }
             if (args.length >= 2 && args[1].equalsIgnoreCase("cancel")) {
@@ -4012,15 +4086,15 @@ public class BoatRacingPlugin extends JavaPlugin {
                 if (pendingTransfer.remove(p.getUniqueId()) != null) { any = true; }
                 if (pendingKick.remove(p.getUniqueId()) != null) { any = true; }
                 if (!any) {
-                    p.sendMessage(Text.colorize(prefix + msg().get("team.nothing-to-cancel")));
+                    reply.sendMessage(Text.colorize(prefix + msg().get("team.nothing-to-cancel")));
                     return true;
                 }
-                        p.sendMessage(Text.colorize(prefix + msg().get("team.cancelled")));
-                        p.playSound(p.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.8f, 1.1f);
+                        reply.sendMessage(Text.colorize(prefix + msg().get("team.cancelled")));
+                        playCommandSound(p, org.bukkit.Sound.UI_BUTTON_CLICK, 0.8f, 1.1f);
                 return true;
             }
             // default fallback
-            p.sendMessage(Text.colorize(prefix + msg().get("team.unknown-subcommand")));
+            reply.sendMessage(Text.colorize(prefix + msg().get("team.unknown-subcommand")));
             return true;
         }
         return true;
